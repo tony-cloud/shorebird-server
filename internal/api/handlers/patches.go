@@ -51,6 +51,10 @@ func (h *PatchHandler) CreatePatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if release.SelectionProtocol == 3 {
+		selectionFailure(w, conflict("selection_protocol_mismatch"))
+		return
+	}
 	// Auto-increment patch number
 	patchNum, err := h.DB.GetNextPatchNumber(r.Context(), req.ReleaseID)
 	if err != nil {
@@ -135,6 +139,10 @@ func (h *PatchHandler) CreatePatchArtifact(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	if release.SelectionProtocol == 3 {
+		selectionFailure(w, conflict("selection_protocol_mismatch"))
+		return
+	}
 	hash, hashSignature, ok := h.Signing.patchHashSignature(w, r, parsedAppID, release.ID, arch, platform, hash, hashSignature)
 	if !ok {
 		return
@@ -325,6 +333,10 @@ func (h *PatchHandler) patchBelongsToApp(w http.ResponseWriter, r *http.Request,
 	release, err := h.DB.GetReleaseByID(r.Context(), patch.ReleaseID)
 	if err != nil || release.AppID != appID {
 		respondError(w, http.StatusNotFound, "Patch not found for this app", nil)
+		return false
+	}
+	if release.SelectionProtocol == 3 {
+		selectionFailure(w, conflict("selection_protocol_mismatch"))
 		return false
 	}
 	return true

@@ -6,10 +6,12 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/shorebird-server/internal/api/middleware"
 	"github.com/shorebird-server/internal/db"
 	"github.com/shorebird-server/internal/models"
 	"github.com/shorebird-server/internal/selection"
@@ -28,6 +30,7 @@ func parseIntParam(r *http.Request, name string) (int, error) {
 
 // ReleaseHandler handles release-related API endpoints.
 type ReleaseHandler struct {
+	V3      *V3Config
 	DB      db.Store
 	Storage storage.Store
 	BaseURL string
@@ -104,8 +107,12 @@ func (h *ReleaseHandler) CreateRelease(w http.ResponseWriter, r *http.Request) {
 	if req.SelectionProtocol != nil {
 		protocol = *req.SelectionProtocol
 	}
-	if protocol != 1 && protocol != 2 {
-		respondCodedError(w, 400, "invalid_selection_protocol", "selection_protocol must be 1 or 2")
+	if protocol != 1 && protocol != 2 && protocol != 3 {
+		respondCodedError(w, 400, "invalid_selection_protocol", "selection_protocol must be 1, 2 or 3")
+		return
+	}
+	if protocol == 3 && (h.V3 == nil || h.V3.Apps[appID.String()].Root == "") {
+		respondCodedError(w, 403, "trust_unverified", "trust_unverified")
 		return
 	}
 	if !selection.Text(req.Version, 256) {
@@ -256,6 +263,17 @@ func (h *ReleaseHandler) CreateReleaseArtifact(w http.ResponseWriter, r *http.Re
 	filename := r.FormValue("filename")
 	podfileLockHash := r.FormValue("podfile_lock_hash")
 
+	// Get the release to know its version
+	release, err := h.DB.GetReleaseByID(r.Context(), releaseID)
+	if err != nil {
+		respondError(w, http.StatusNotFound, "Release not found", nil)
+		return
+	}
+
+	if release.SelectionProtocol == 3 && r.FormValue("signing") != "" {
+		respondCodedError(w, 400, "malformed", "malformed")
+		return
+	}
 	signing, ok := h.Signing.parseReleaseSigning(w, r, parsedAppID)
 	if !ok {
 		return
@@ -268,16 +286,24 @@ func (h *ReleaseHandler) CreateReleaseArtifact(w http.ResponseWriter, r *http.Re
 	}
 	canSideload := canSideloadStr == "true"
 
-	// Get the release to know its version
-	release, err := h.DB.GetReleaseByID(r.Context(), releaseID)
-	if err != nil {
-		respondError(w, http.StatusNotFound, "Release not found", nil)
-		return
-	}
-
 	// Generate a storage key
 	storageKey := storage.GenerateReleaseStorageKey(appID, release.Version, platform, arch, filename)
 
+	if release.SelectionProtocol == 3 {
+		for k := range r.MultipartForm.Value {
+			switch k {
+			case "platform", "arch", "hash", "size", "filename", "podfile_lock_hash", "can_sideload":
+			default:
+				respondCodedError(w, 400, "malformed", "malformed")
+				return
+			}
+		}
+		if !selection.Platform(platform) || len(hash) != 64 || !allHex(hash) || len(arch) == 0 || len(arch) > 128 {
+			respondCodedError(w, 400, "malformed", "malformed")
+			return
+		}
+		storageKey = "staging-v3/packages/" + uuid.NewString()
+	}
 	// Create the artifact record in DB
 	var phl *string
 	if podfileLockHash != "" {
@@ -326,7 +352,8 @@ func (h *ReleaseHandler) GetReleaseArtifacts(w http.ResponseWriter, r *http.Requ
 		respondError(w, http.StatusBadRequest, "Invalid app ID", nil)
 		return
 	}
-	if _, ok := requireAppAccess(w, r, h.DB, appID, false); !ok {
+	app, ok := requireAppAccess(w, r, h.DB, appID, false)
+	if !ok {
 		return
 	}
 	releaseID, err := parseIntParam(r, "releaseId")
@@ -334,7 +361,9 @@ func (h *ReleaseHandler) GetReleaseArtifacts(w http.ResponseWriter, r *http.Requ
 		respondError(w, http.StatusBadRequest, "Invalid release ID", nil)
 		return
 	}
-	if !h.releaseBelongsToApp(w, r, releaseID, appID) {
+	release, err := h.DB.GetReleaseByID(r.Context(), releaseID)
+	if err != nil || release.AppID != appID {
+		respondError(w, http.StatusNotFound, "Release not found for this app", nil)
 		return
 	}
 
@@ -352,6 +381,14 @@ func (h *ReleaseHandler) GetReleaseArtifacts(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	if release.SelectionProtocol == 3 {
+		manage := canAccessOrganization(r, h.DB, middleware.GetClaims(r).UserID, app.OrganizationID, true)
+		artifacts, err = readableV3Packages(r.Context(), h.DB, release, artifacts, manage)
+		if err != nil {
+			v3Error(w, err)
+			return
+		}
+	}
 	var result []models.ReleaseArtifact
 	for _, a := range artifacts {
 		signing, err := h.Signing.artifactSigning(r.Context(), appID, a)
@@ -385,6 +422,75 @@ func (h *ReleaseHandler) GetReleaseArtifacts(w http.ResponseWriter, r *http.Requ
 	}
 
 	respondJSON(w, http.StatusOK, map[string]interface{}{"artifacts": result})
+}
+
+// Package readers use the immutable artifact IDs recorded by admission. A
+// publisher also needs its pending bytes to measure a draft platform.
+func readableV3Packages(ctx context.Context, store db.Store, release *db.ReleaseRow, artifacts []db.ArtifactRow, manage bool) ([]db.ArtifactRow, error) {
+	var result []db.ArtifactRow
+	err := store.AuthorityTransaction(ctx, release.ID, func(tx *db.AuthorityTx) error {
+		result = nil
+		if tx.Release.AppID != release.AppID {
+			return db.ErrSelectionProtocol
+		}
+		admitted := map[string]string{}
+		rows, err := tx.Rows(`SELECT platform,document FROM v3_targets WHERE release_id=$1`, release.ID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var platform, raw string
+			if err := rows.Scan(&platform, &raw); err != nil {
+				rows.Close()
+				return err
+			}
+			var proof struct {
+				Primary    string `json:"release_artifact_id"`
+				Supplement string `json:"supplement_artifact_id"`
+			}
+			if err := json.Unmarshal([]byte(raw), &proof); err != nil {
+				rows.Close()
+				return err
+			}
+			admitted[proof.Primary] = platform
+			if proof.Supplement != "" {
+				admitted[proof.Supplement] = platform
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		for _, a := range artifacts {
+			var key, hash, platform, status string
+			var ever bool
+			var size int64
+			err := tx.Row(`SELECT a.storage_key,a.hash,a.platform,a.size,COALESCE(p.status,'draft'),COALESCE(v.ever_active,FALSE)
+				FROM release_artifacts a LEFT JOIN release_platform_statuses p ON p.release_id=a.release_id AND p.platform=a.platform
+				LEFT JOIN v3_platforms v ON v.release_id=a.release_id AND v.platform=a.platform
+				WHERE a.release_id=$1 AND a.id=$2`, release.ID, a.ID).Scan(&key, &hash, &platform, &size, &status, &ever)
+			if db.NoRow(err) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if hash != a.Hash || size != a.Size || platform != a.Platform {
+				continue
+			}
+			switch {
+			case admitted[strconv.Itoa(a.ID)] == platform && key == storage.ImmutableName("packages", hash):
+			case manage && status == "draft" && !ever && strings.HasPrefix(key, "staging-v3/packages/"):
+			default:
+				continue
+			}
+			a.StorageKey = key
+			result = append(result, a)
+		}
+		return nil
+	})
+	return result, err
 }
 
 func (h *ReleaseHandler) releaseBelongsToApp(w http.ResponseWriter, r *http.Request, releaseID int, appID uuid.UUID) bool {

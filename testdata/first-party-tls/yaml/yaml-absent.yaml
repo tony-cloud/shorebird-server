@@ -1,0 +1,4 @@
+base_url: https://p4-update.example.test:8443/team/~stable/
+security_profile: hardened
+selection_protocol: 3
+security_development_exceptions: false

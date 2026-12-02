@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/shorebird-server/internal/storage"
@@ -51,6 +52,12 @@ func (h *StorageHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if strings.HasPrefix(key, "staging-v3/") {
+		controller := http.NewResponseController(w)
+		deadline := time.Now().Add(5 * time.Minute)
+		_ = controller.SetReadDeadline(deadline)
+		_ = controller.SetWriteDeadline(deadline)
+	}
 	if len(grantedSize) > 0 {
 		r.Body = http.MaxBytesReader(w, r.Body, grantedSize[0]+maxMultipartOverheadBytes)
 	}
@@ -125,6 +132,9 @@ func (h *StorageHandler) Download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if strings.HasPrefix(key, "immutable-v3/") {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
+	}
 	isPublic := scope == "patches"
 
 	reader, err := h.store.GetObject(r.Context(), key, isPublic)

@@ -1,0 +1,1 @@
+{"arch":"aarch64","base_artifact_hash":"e876c25854c00373d4e47c7e4020749dc4988cfd55e973dbbc6707982f92b32c","host_abi_hash":null,"manifest_sha256":"f31cff246fd76e0eaabb116ed03e7d805a258312b75cef5343e76de2aa57d046","platform":"linux","primary":{"sha256":"946ea0d3cc3db28dbe2fc10abf7f52df93a5250fc6c0fffffd10b765da80f1e9","size":"35"},"runtime_profile":"native-aot","supplement":null}

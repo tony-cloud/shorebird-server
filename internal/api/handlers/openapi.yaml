@@ -21,6 +21,144 @@ tags:
   - name: admin
   - name: server-update
 paths:
+  /api/v1/apps/{appId}/releases/{releaseId}/update-authority:
+    put:
+      operationId: putUpdateAuthority
+      tags: [releases]
+      parameters:
+        - {name: appId, in: path, required: true, schema: {type: string}}
+        - {name: releaseId, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/authority-put'}
+      responses:
+        '200':
+          description: Verified protocol 3 response.
+          content:
+            application/json:
+              schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/authority-editor-response'}
+    get:
+      operationId: getEditorAuthority
+      tags: [releases]
+      parameters:
+        - {name: appId, in: path, required: true, schema: {type: string}}
+        - {name: releaseId, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Verified protocol 3 response.
+          content:
+            application/json:
+              schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/authority-editor-response'}
+  /api/v1/apps/{appId}/releases/{releaseId}/installation-bindings/{clientIdHash}:
+    put:
+      operationId: authorizeInstallationKey
+      tags: [releases]
+      parameters:
+        - {name: appId, in: path, required: true, schema: {type: string}}
+        - {name: releaseId, in: path, required: true, schema: {type: string}}
+        - {name: clientIdHash, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/binding-request'}
+      responses:
+        '200':
+          description: Verified protocol 3 response.
+          content:
+            application/json:
+              schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/binding-response'}
+  /api/v1/apps/{appId}/releases/{releaseId}/patches/{patchId}/promote:
+    post:
+      operationId: promoteApprovedPatch
+      tags: [releases]
+      parameters:
+        - {name: appId, in: path, required: true, schema: {type: string}}
+        - {name: releaseId, in: path, required: true, schema: {type: string}}
+        - {name: patchId, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/patch-eligibility-request'}
+      responses:
+        '200':
+          description: Verified protocol 3 response.
+          content:
+            application/json:
+              schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/patch-eligibility-response'}
+  /api/v1/apps/{appId}/patches/{patchId}/artifacts/{artifactId}/finalize:
+    post:
+      operationId: finalizeApprovedArtifact
+      tags: [releases]
+      parameters:
+        - {name: appId, in: path, required: true, schema: {type: string}}
+        - {name: patchId, in: path, required: true, schema: {type: string}}
+        - {name: artifactId, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/artifact-finalize-request'}
+      responses:
+        '200':
+          description: Verified protocol 3 response.
+          content:
+            application/json:
+              schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/artifact-finalize-response'}
+  /api/v1/patches/update-authority:
+    post:
+      operationId: readPublicAuthority
+      tags: [devices]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/authority-request'}
+      responses:
+        '200':
+          description: Verified protocol 3 response.
+          content:
+            application/json:
+              schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/authority-response'}
+  /api/v1/patches/key-challenges:
+    post:
+      operationId: issueInstallationChallenge
+      tags: [devices]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/challenge-request'}
+      responses:
+        '200':
+          description: Verified protocol 3 response.
+          content:
+            application/json:
+              schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/challenge-response'}
+  /api/v1/patches/key-redemptions:
+    post:
+      operationId: redeemInstallationChallenge
+      tags: [devices]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/redemption-request'}
+      responses:
+        '200':
+          description: Verified protocol 3 response.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '/api/v1/schemas/selection-v3.json#/$defs/enrollment-response'
+                  - $ref: '/api/v1/schemas/selection-v3.json#/$defs/key-response'
   /health:
     get:
       operationId: getHealth
@@ -139,7 +277,9 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/PatchCheckRequest'
+              oneOf:
+                - $ref: '#/components/schemas/PatchCheckRequest'
+                - $ref: '/api/v1/schemas/selection-v3.json#/$defs/check-request'
       responses:
         '200':
           description: Device patch check result.
@@ -149,6 +289,7 @@ paths:
                 oneOf:
                   - $ref: '#/components/schemas/PatchCheckResponse'
                   - $ref: '#/components/schemas/SelectionCheckResponse'
+                  - $ref: '/api/v1/schemas/selection-v3.json#/$defs/check-response'
   /api/v1/patches/events:
     post:
       operationId: patchEvents
@@ -406,9 +547,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UpdateReleaseRequest'
+              oneOf:
+                - $ref: '#/components/schemas/UpdateReleaseRequest'
+                - $ref: '/api/v1/schemas/selection-v3.json#/$defs/activation-request'
       responses:
         '200':
+          content:
+            application/json:
+              schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/activation-response'}
           description: Updated release.
     delete:
       operationId: deleteRelease
@@ -463,9 +609,15 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/VariantMappingRequest'
+              oneOf:
+                - $ref: '#/components/schemas/VariantMappingRequest'
+                - $ref: '/api/v1/schemas/selection-v3.json#/$defs/mapping-request'
       responses:
-        '200': {description: Variant mapping stored.}
+        '200':
+          description: Committed result.
+          content:
+            application/json:
+              schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/mapping-response'}
         '409': {description: Inactive/unpublished scope, revoked content, incompatible content, or signing policy mismatch.}
   /api/v1/apps/{appId}/releases/{releaseId}/selections:
     post:
@@ -480,9 +632,15 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/AssignSelectionRequest'
+              oneOf:
+                - $ref: '#/components/schemas/AssignSelectionRequest'
+                - $ref: '/api/v1/schemas/selection-v3.json#/$defs/assignment-request'
       responses:
-        '200': {description: Durably committed selection and stable digest, or original identical idempotency result.}
+        '200':
+          description: Committed result.
+          content:
+            application/json:
+              schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/assignment-response'}
         '409': {description: CAS/idempotency conflict, unavailable scope/content, exhausted epoch, or selection_exceeds_content_expiry.}
   /api/v1/apps/{appId}/releases/{releaseId}/artifacts:
     get:
@@ -559,13 +717,35 @@ paths:
       requestBody:
         required: true
         content:
+          application/json:
+            schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/artifact-create-request'}
           multipart/form-data:
             schema:
               $ref: '#/components/schemas/CreatePatchArtifactRequest'
       responses:
         '200':
+          content:
+            application/json:
+              schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/artifact-create-response'}
           description: Uploaded patch artifact metadata.
   /api/v1/apps/{appId}/releases/{releaseId}/patches:
+    post:
+      operationId: reservePatchNumber
+      tags: [releases]
+      parameters:
+        - {name: appId, in: path, required: true, schema: {type: string}}
+        - {name: releaseId, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/reserve-request'}
+      responses:
+        '200':
+          description: Verified protocol 3 response.
+          content:
+            application/json:
+              schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/reserve-response'}
     get:
       operationId: getReleasePatches
       tags: [patches]
@@ -612,7 +792,16 @@ paths:
           required: true
           schema:
             type: integer
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/patch-eligibility-request'}
       responses:
+        '200':
+          description: Protocol 3 eligibility receipt.
+          content:
+            application/json:
+              schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/patch-eligibility-response'}
         '204':
           description: Patch state changed.
         '304':
@@ -633,7 +822,16 @@ paths:
           required: true
           schema:
             type: integer
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/patch-eligibility-request'}
       responses:
+        '200':
+          description: Protocol 3 eligibility receipt.
+          content:
+            application/json:
+              schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/patch-eligibility-response'}
         '204':
           description: Patch state changed.
         '304':
@@ -1426,7 +1624,7 @@ components:
       additionalProperties: true
       required: [selection_protocol]
       properties:
-        selection_protocol: {type: integer, enum: [1, 2]}
+        selection_protocol: {type: integer, enum: [1, 2, 3]}
         id:
           type: integer
         version:
@@ -1450,7 +1648,7 @@ components:
       additionalProperties: false
       required: [version, flutter_revision]
       properties:
-        selection_protocol: {type: integer, enum: [1, 2], default: 1}
+        selection_protocol: {type: integer, enum: [1, 2, 3], default: 1}
         display_name: {type: [string, 'null']}
         version:
           type: string

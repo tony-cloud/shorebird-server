@@ -72,6 +72,9 @@ func (s *S3Store) GeneratePublicDownloadURL(ctx context.Context, objectKey strin
 }
 
 func (s *S3Store) UploadObject(ctx context.Context, objectKey string, reader io.Reader, size int64, contentType string, isPublic bool) error {
+	if reservedObject(objectKey) {
+		return ErrImmutable
+	}
 	bucket := s.releaseBucket
 	if isPublic {
 		bucket = s.patchBucket

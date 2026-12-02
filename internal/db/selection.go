@@ -130,6 +130,9 @@ func selectionTransaction(c context.Context, t selectionTx, id int, f func(*sele
 	if e := t.row(c, `SELECT id,app_id,version,selection_protocol FROM releases WHERE id=$1`, id).Scan(&r.ID, &r.AppID, &r.Version, &r.SelectionProtocol); e != nil {
 		return e
 	}
+	if r.SelectionProtocol == 3 {
+		return ErrSelectionProtocol
+	}
 	state, e := loadSelectionState(c, t, id)
 	if e != nil {
 		return e
@@ -288,6 +291,17 @@ func guardReleaseArtifact(c context.Context, t selectionTx, id int, platform, ke
 	if e := claimArtifactStorageKey(c, t, key, protocol); e != nil {
 		return e
 	}
+	if protocol == 3 {
+		var sealed bool
+		err := t.row(c, `SELECT ever_active FROM v3_platforms WHERE release_id=$1 AND platform=$2`, id, platform).Scan(&sealed)
+		if err != nil && err != sql.ErrNoRows && err != pgx.ErrNoRows {
+			return err
+		}
+		if sealed || mode != nil && *mode != "none" || keyID != nil {
+			return ErrSelectionImmutable
+		}
+		return nil
+	}
 	if protocol != 2 {
 		return nil
 	}
@@ -326,6 +340,9 @@ func guardPatchArtifact(c context.Context, t selectionTx, patchID int, arch, pla
 	}
 	if e := claimArtifactStorageKey(c, t, key, protocol); e != nil {
 		return e
+	}
+	if protocol == 3 {
+		return ErrSelectionProtocol
 	}
 	if protocol != 2 {
 		return nil
@@ -400,7 +417,7 @@ func setRevocation(c context.Context, t selectionTx, id, n int, revoked bool) (b
 // V1/V1 reuse retains legacy behavior; a v2 key can never receive another grant.
 func claimArtifactStorageKey(c context.Context, t selectionTx, key string, protocol int) error {
 	var protected bool
-	e := t.row(c, `INSERT INTO artifact_storage_namespaces(storage_key,selection_protected) VALUES($1,$2) ON CONFLICT(storage_key) DO NOTHING RETURNING selection_protected`, key, protocol == 2).Scan(&protected)
+	e := t.row(c, `INSERT INTO artifact_storage_namespaces(storage_key,selection_protected) VALUES($1,$2) ON CONFLICT(storage_key) DO NOTHING RETURNING selection_protected`, key, protocol >= 2).Scan(&protected)
 	if e == nil {
 		return nil
 	}
@@ -410,7 +427,7 @@ func claimArtifactStorageKey(c context.Context, t selectionTx, key string, proto
 	if e = t.row(c, `UPDATE artifact_storage_namespaces SET storage_key=storage_key WHERE storage_key=$1 RETURNING selection_protected`, key).Scan(&protected); e != nil {
 		return e
 	}
-	if protected || protocol == 2 {
+	if protected || protocol >= 2 {
 		return ErrSelectionImmutable
 	}
 	return nil

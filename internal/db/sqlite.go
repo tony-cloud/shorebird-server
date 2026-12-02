@@ -26,7 +26,7 @@ func NewSqliteStore(path string) (*SqliteStore, error) {
 		return nil, fmt.Errorf("sqlite: %w", err)
 	}
 
-	db, err := sql.Open("sqlite", path+"?_journal_mode=WAL&_foreign_keys=on")
+	db, err := sql.Open("sqlite", path+"?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: open: %w", err)
 	}
@@ -623,7 +623,7 @@ func (s *SqliteStore) RollbackPatch(ctx context.Context, releaseID, patchNumber 
 	return err
 }
 func (s *SqliteStore) GetRolledBackPatchNumbers(ctx context.Context, releaseID int) ([]int, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT patch_number FROM rolled_back_patches WHERE release_id = ?`, releaseID)
+	rows, err := s.db.QueryContext(ctx, rolledBackNumbers, releaseID)
 	if err != nil {
 		return nil, err
 	}
@@ -707,7 +707,7 @@ func (s *SqliteStore) migrate(ctx context.Context) error {
 		return err
 	}
 	alter := []string{
-		`ALTER TABLE releases ADD COLUMN selection_protocol INTEGER NOT NULL DEFAULT 1 CHECK(selection_protocol IN (1,2))`,
+		`ALTER TABLE releases ADD COLUMN selection_protocol INTEGER NOT NULL DEFAULT 1 CHECK(selection_protocol IN (1,2,3))`,
 		`ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1`,
 		`ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0`,
@@ -724,12 +724,12 @@ func (s *SqliteStore) migrate(ctx context.Context) error {
 		}
 	}
 	_, err = s.db.ExecContext(ctx, `
-		CREATE TABLE IF NOT EXISTS release_namespace_reservations(app_id TEXT NOT NULL,version TEXT NOT NULL,selection_protocol INTEGER NOT NULL CHECK(selection_protocol IN (1,2)),PRIMARY KEY(app_id,version));
+		CREATE TABLE IF NOT EXISTS release_namespace_reservations(app_id TEXT NOT NULL,version TEXT NOT NULL,selection_protocol INTEGER NOT NULL CHECK(selection_protocol IN (1,2,3)),PRIMARY KEY(app_id,version));
  CREATE TABLE IF NOT EXISTS artifact_storage_namespaces(storage_key TEXT PRIMARY KEY,selection_protected BOOLEAN NOT NULL);
  CREATE TABLE IF NOT EXISTS release_selection_states(release_id INTEGER PRIMARY KEY REFERENCES releases(id) ON DELETE CASCADE,state TEXT NOT NULL);
  INSERT OR IGNORE INTO release_namespace_reservations(app_id,version,selection_protocol) SELECT app_id,version,selection_protocol FROM releases;
  INSERT INTO artifact_storage_namespaces(storage_key,selection_protected)
- SELECT storage_key,MAX(selection_protocol)=2 FROM (
+ SELECT storage_key,MAX(selection_protocol)>=2 FROM (
  SELECT a.storage_key,r.selection_protocol FROM release_artifacts a JOIN releases r ON a.release_id=r.id
  UNION ALL SELECT a.storage_key,r.selection_protocol FROM patch_artifacts a JOIN patches p ON a.patch_id=p.id JOIN releases r ON p.release_id=r.id
  ) existing GROUP BY storage_key
@@ -747,7 +747,10 @@ func (s *SqliteStore) migrate(ctx context.Context) error {
 			('casdoor_client_secret', ''),
 			('casdoor_organization', 'built-in');
 	`)
-	return err
+	if err != nil {
+		return err
+	}
+	return s.migrateV3(ctx)
 }
 
 func (s *SqliteStore) GetPatchArtifacts(ctx context.Context, patchID int) ([]PatchArtifactRow, error) {

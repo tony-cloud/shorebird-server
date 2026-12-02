@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -150,11 +153,16 @@ func runCore(ctx context.Context, env *coreEnv) (exitCode int, fail *startupFail
 	}
 
 	// --- Router ---
+	v3Config, err := handlers.LoadV3Config(os.Getenv("SHOREBIRD_SELECTION_V3_CONFIG"))
+	if err != nil {
+		return 0, operatorFailure("SELECTION_CONFIG_INVALID", "config", "Check SHOREBIRD_SELECTION_V3_CONFIG and its file permissions", err)
+	}
 	router := handlers.NewRouterWithOptions(authService, database, store, mailer, cfg.Server.BaseURL, handlers.PatchDeliveryConfig{
 		EncryptionMode:        cfg.PatchDelivery.EncryptionMode,
 		AESSecret:             []byte(cfg.PatchDelivery.AESSecret),
 		CacheEncryptedPatches: cfg.PatchDelivery.CacheEncryptedPatches,
 	}, handlers.RouterOptions{
+		V3:           v3Config,
 		Signing:      handlers.SigningConfig{MasterKey: signingMasterKey},
 		ServerUpdate: &handlers.ServerUpdateHandler{DB: database, Service: env.service, Auditor: env.auditor, LocalSecret: localSecret},
 	})
@@ -177,12 +185,22 @@ func runCore(ctx context.Context, env *coreEnv) (exitCode int, fail *startupFail
 	if err != nil {
 		return 0, transientFailure("LISTEN_FAILED", "listen", "Stop the process holding the port or fix SERVER_HOST/SERVER_PORT", err)
 	}
+	scheme := "http"
+	if cert, key := os.Getenv("SERVER_TLS_CERT_FILE"), os.Getenv("SERVER_TLS_KEY_FILE"); cert != "" || key != "" {
+		pair, e := tls.LoadX509KeyPair(cert, key)
+		if e != nil {
+			listener.Close()
+			return 0, operatorFailure("TLS_CONFIG_INVALID", "config", "Check the configured TLS certificate and private key", errors.New("invalid TLS configuration"))
+		}
+		scheme = "https"
+		listener = tls.NewListener(listener, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{pair}})
+	}
 	serverFailed := make(chan struct{}, 1)
 	go func() {
 		log.Printf("Shorebird server %s starting on %s", version.Current(), addr)
-		log.Printf("  Dashboard: http://%s", addr)
-		log.Printf("  API:       http://%s/api/v1", addr)
-		log.Printf("  Auth:      http://%s/auth", addr)
+		log.Printf("  Dashboard: %s://%s", scheme, addr)
+		log.Printf("  API:       %s://%s/api/v1", scheme, addr)
+		log.Printf("  Auth:      %s://%s/auth", scheme, addr)
 		log.Printf("  Storage:   %s", store.BackendName())
 		log.Printf("  Database:  %s", cfg.DB.Driver)
 		log.Printf("  Self-update: %s", describeMode(env.service.Status()))
@@ -200,8 +218,13 @@ func runCore(ctx context.Context, env *coreEnv) (exitCode int, fail *startupFail
 	heartbeatCtx, heartbeatCancel := context.WithCancel(context.Background())
 	defer heartbeatCancel()
 	if env.supervised {
-		healthURL := "http://" + loopbackAddr(listener.Addr()) + "/health"
-		probe := func(ctx context.Context) error { return probeHealth(ctx, healthURL, database) }
+		healthURL := scheme + "://" + loopbackAddr(listener.Addr()) + "/health"
+		client, err := healthClient(scheme, cfg.Server.BaseURL)
+		if err != nil {
+			srv.Close()
+			return 0, operatorFailure("TLS_CONFIG_INVALID", "config", "Set SERVER_BASE_URL to the public HTTPS origin", err)
+		}
+		probe := func(ctx context.Context) error { return probeHealth(ctx, client, healthURL, database) }
 		go updater.Heartbeat(heartbeatCtx, probe, version.Current(), func() {
 			select {
 			case stopping <- struct{}{}:
@@ -258,14 +281,28 @@ func loopbackAddr(addr net.Addr) string {
 	return net.JoinHostPort(host, port)
 }
 
+func healthClient(scheme, publicURL string) (*http.Client, error) {
+	transport := &http.Transport{DisableKeepAlives: true}
+	if scheme == "https" {
+		public, err := url.Parse(publicURL)
+		if err != nil || public.Scheme != "https" || public.Hostname() == "" {
+			return nil, errors.New("invalid public HTTPS origin")
+		}
+		// The socket stays on the bound listener. Verify the certificate using
+		// the hostname that clients use to reach that listener.
+		transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, ServerName: public.Hostname()}
+	}
+	return &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
+}
+
 // probeHealth is the supervisor heartbeat: the HTTP health route answers and
 // the database responds.
-func probeHealth(ctx context.Context, url string, database db.Store) error {
+func probeHealth(ctx context.Context, client *http.Client, url string, database db.Store) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
-	resp, err := (&http.Client{Transport: &http.Transport{Proxy: nil}}).Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,1373 @@
+{
+  "cases": [
+    {
+      "expected": "accept",
+      "id": "valid-root",
+      "inputs": {
+        "value_file": "ca-values/valid-root.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "accept",
+      "id": "valid-no-key-usage",
+      "inputs": {
+        "value_file": "ca-values/valid-no-key-usage.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "accept",
+      "id": "valid-exact-8192",
+      "inputs": {
+        "value_file": "ca-values/valid-exact-8192.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "expired-ca",
+      "inputs": {
+        "value_file": "ca-values/expired-ca.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "not-yet-valid",
+      "inputs": {
+        "value_file": "ca-values/not-yet-valid.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "no-basic-constraints",
+      "inputs": {
+        "value_file": "ca-values/no-basic-constraints.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "self-issued-leaf",
+      "inputs": {
+        "value_file": "ca-values/self-issued-leaf.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "not-self-issued",
+      "inputs": {
+        "value_file": "ca-values/not-self-issued.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "bad-self-signature",
+      "inputs": {
+        "value_file": "ca-values/bad-self-signature.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "self-issued-by-other-key",
+      "inputs": {
+        "value_file": "ca-values/self-issued-by-other-key.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "no-cert-sign",
+      "inputs": {
+        "value_file": "ca-values/no-cert-sign.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "path-length",
+      "inputs": {
+        "value_file": "ca-values/path-length.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "name-constraints",
+      "inputs": {
+        "value_file": "ca-values/name-constraints.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "extended-key-usage",
+      "inputs": {
+        "value_file": "ca-values/extended-key-usage.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "policy-constraints",
+      "inputs": {
+        "value_file": "ca-values/policy-constraints.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "policy-mappings",
+      "inputs": {
+        "value_file": "ca-values/policy-mappings.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "inhibit-any-policy",
+      "inputs": {
+        "value_file": "ca-values/inhibit-any-policy.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "unknown-critical",
+      "inputs": {
+        "value_file": "ca-values/unknown-critical.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "malformed-extension",
+      "inputs": {
+        "value_file": "ca-values/malformed-extension.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "duplicate-extension",
+      "inputs": {
+        "value_file": "ca-values/duplicate-extension.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "truncated-der",
+      "inputs": {
+        "value_file": "ca-values/truncated-der.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "trailing-der",
+      "inputs": {
+        "value_file": "ca-values/trailing-der.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "concatenated-roots",
+      "inputs": {
+        "value_file": "ca-values/concatenated-roots.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "non-minimal-length",
+      "inputs": {
+        "value_file": "ca-values/non-minimal-length.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "oversize-decoded",
+      "inputs": {
+        "value_file": "ca-values/oversize-decoded.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "oversize-encoded",
+      "inputs": {
+        "value_file": "ca-values/oversize-encoded.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "accept",
+      "id": "valid-at-not-before",
+      "inputs": {
+        "now": "2020-01-01T00:00:00Z",
+        "value_file": "ca-values/valid-root.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "expired-at-not-after",
+      "inputs": {
+        "now": "2021-01-01T00:00:00Z",
+        "value_file": "ca-values/expired-ca.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "empty-ca",
+      "inputs": {
+        "value_file": "ca-values/empty-ca.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "missing-padding",
+      "inputs": {
+        "value_file": "ca-values/missing-padding.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "noncanonical-padding-bits",
+      "inputs": {
+        "value_file": "ca-values/noncanonical-padding-bits.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "urlsafe-alphabet",
+      "inputs": {
+        "value_file": "ca-values/urlsafe-alphabet.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "space-in-base64",
+      "inputs": {
+        "value_file": "ca-values/space-in-base64.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "pem",
+      "inputs": {
+        "value_file": "ca-values/pem.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "file-reference",
+      "inputs": {
+        "value_file": "ca-values/file-reference.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "reject",
+      "id": "url-reference",
+      "inputs": {
+        "value_file": "ca-values/url-reference.txt"
+      },
+      "operation": "ca"
+    },
+    {
+      "expected": "accept",
+      "id": "yaml-valid",
+      "inputs": {
+        "yaml_file": "yaml/yaml-valid.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "accept",
+      "id": "yaml-valid-diversified",
+      "inputs": {
+        "yaml_file": "yaml/yaml-valid-diversified.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "accept",
+      "id": "yaml-absent",
+      "inputs": {
+        "yaml_file": "yaml/yaml-absent.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "reject",
+      "id": "yaml-duplicate",
+      "inputs": {
+        "yaml_file": "yaml/yaml-duplicate.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "reject",
+      "id": "yaml-nested",
+      "inputs": {
+        "yaml_file": "yaml/yaml-nested.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "reject",
+      "id": "yaml-flat-and-nested",
+      "inputs": {
+        "yaml_file": "yaml/yaml-flat-and-nested.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "reject",
+      "id": "yaml-quoted-key",
+      "inputs": {
+        "yaml_file": "yaml/yaml-quoted-key.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "reject",
+      "id": "yaml-quoted-value",
+      "inputs": {
+        "yaml_file": "yaml/yaml-quoted-value.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "reject",
+      "id": "yaml-inline",
+      "inputs": {
+        "yaml_file": "yaml/yaml-inline.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "reject",
+      "id": "yaml-tag",
+      "inputs": {
+        "yaml_file": "yaml/yaml-tag.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "reject",
+      "id": "yaml-anchor",
+      "inputs": {
+        "yaml_file": "yaml/yaml-anchor.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "reject",
+      "id": "yaml-alias",
+      "inputs": {
+        "yaml_file": "yaml/yaml-alias.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "reject",
+      "id": "yaml-fold",
+      "inputs": {
+        "yaml_file": "yaml/yaml-fold.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "reject",
+      "id": "yaml-null",
+      "inputs": {
+        "yaml_file": "yaml/yaml-null.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "reject",
+      "id": "yaml-empty",
+      "inputs": {
+        "yaml_file": "yaml/yaml-empty.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "reject",
+      "id": "yaml-comment",
+      "inputs": {
+        "yaml_file": "yaml/yaml-comment.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "reject",
+      "id": "yaml-indented",
+      "inputs": {
+        "yaml_file": "yaml/yaml-indented.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "reject",
+      "id": "yaml-leading-space",
+      "inputs": {
+        "yaml_file": "yaml/yaml-leading-space.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "reject",
+      "id": "yaml-trailing-space",
+      "inputs": {
+        "yaml_file": "yaml/yaml-trailing-space.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "reject",
+      "id": "yaml-legacy",
+      "inputs": {
+        "yaml_file": "yaml/yaml-legacy.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "reject",
+      "id": "yaml-unsupported-profile",
+      "inputs": {
+        "yaml_file": "yaml/yaml-unsupported-profile.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "reject",
+      "id": "yaml-development",
+      "inputs": {
+        "yaml_file": "yaml/yaml-development.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "reject",
+      "id": "yaml-development-implicit",
+      "inputs": {
+        "yaml_file": "yaml/yaml-development-implicit.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "reject",
+      "id": "yaml-default-base",
+      "inputs": {
+        "yaml_file": "yaml/yaml-default-base.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "reject",
+      "id": "yaml-invalid-base",
+      "inputs": {
+        "yaml_file": "yaml/yaml-invalid-base.yaml"
+      },
+      "operation": "yaml"
+    },
+    {
+      "expected": "accept",
+      "id": "origin-dns",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/",
+        "origin": "https://p4-update.example.test:8443",
+        "prefix": "/team/~stable"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "accept",
+      "id": "origin-default-port",
+      "inputs": {
+        "base_url": "https://p4-update.example.test",
+        "origin": "https://p4-update.example.test",
+        "prefix": ""
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "accept",
+      "id": "origin-root-slash",
+      "inputs": {
+        "base_url": "https://p4-update.example.test/",
+        "origin": "https://p4-update.example.test",
+        "prefix": ""
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "accept",
+      "id": "origin-idna",
+      "inputs": {
+        "base_url": "https://xn--bcher-kva.example/~v3",
+        "origin": "https://xn--bcher-kva.example",
+        "prefix": "/~v3"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "accept",
+      "id": "origin-ipv4",
+      "inputs": {
+        "base_url": "https://127.0.0.1:8443",
+        "origin": "https://127.0.0.1:8443",
+        "prefix": ""
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "accept",
+      "id": "origin-ipv6",
+      "inputs": {
+        "base_url": "https://[2001:db8::1]:8443/path",
+        "origin": "https://[2001:db8::1]:8443",
+        "prefix": "/path"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "accept",
+      "id": "origin-high-port",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:65535/z/",
+        "origin": "https://p4-update.example.test:65535",
+        "prefix": "/z"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-http",
+      "inputs": {
+        "base_url": "http://p4-update.example.test"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-uppercase-scheme",
+      "inputs": {
+        "base_url": "HTTPS://p4-update.example.test"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-user-info",
+      "inputs": {
+        "base_url": "https://user@p4-update.example.test"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-empty-user-info",
+      "inputs": {
+        "base_url": "https://@p4-update.example.test"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-dns-uppercase",
+      "inputs": {
+        "base_url": "https://P4-UPDATE.EXAMPLE.TEST"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-dns-trailing-dot",
+      "inputs": {
+        "base_url": "https://p4-update.example.test."
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-wildcard",
+      "inputs": {
+        "base_url": "https://*.example.test"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-bad-label",
+      "inputs": {
+        "base_url": "https://-bad.example.test"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-empty-label",
+      "inputs": {
+        "base_url": "https://a..example.test"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-unicode-dns",
+      "inputs": {
+        "base_url": "https://bücher.example.test"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-escaped-host",
+      "inputs": {
+        "base_url": "https://%31%32%37.0.0.1"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-numeric-short",
+      "inputs": {
+        "base_url": "https://127.1"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-numeric-hex",
+      "inputs": {
+        "base_url": "https://0x7f000001"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-numeric-hex-tail",
+      "inputs": {
+        "base_url": "https://127.0.0.0x1"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-numeric-single",
+      "inputs": {
+        "base_url": "https://2130706433"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-numeric-octal",
+      "inputs": {
+        "base_url": "https://0177.0.0.1"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-ipv6-not-canonical",
+      "inputs": {
+        "base_url": "https://[2001:0DB8:0:0:0:0:0:1]"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-ipv6-zone",
+      "inputs": {
+        "base_url": "https://[fe80::1%25eth0]"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-ipv6-missing-brackets",
+      "inputs": {
+        "base_url": "https://2001:db8::1"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-explicit-443",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:443"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-empty-port",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-padded-port",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:08443"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-zero-port",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:0"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-out-of-range-port",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:65536"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-nonnumeric-port",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:port"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-query",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/?x=1"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-empty-query",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/?"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-fragment",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/#x"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-empty-fragment",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/#"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-backslash",
+      "inputs": {
+        "base_url": "https://p4-update.example.test\\other"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-space",
+      "inputs": {
+        "base_url": "https://p4-update.example.test/team /"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-control",
+      "inputs": {
+        "base_url": "https://p4-update.example.test/tea\nm"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-path-dot",
+      "inputs": {
+        "base_url": "https://p4-update.example.test/team/./test"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-path-dot-dot",
+      "inputs": {
+        "base_url": "https://p4-update.example.test/team/../test"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-path-encoded-traversal",
+      "inputs": {
+        "base_url": "https://p4-update.example.test/team/%2e%2e/test"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-path-encoded-separator",
+      "inputs": {
+        "base_url": "https://p4-update.example.test/team%2fother"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-path-encoded-unreserved",
+      "inputs": {
+        "base_url": "https://p4-update.example.test/%74eam"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-path-empty",
+      "inputs": {
+        "base_url": "https://p4-update.example.test//team"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-path-double-final-slash",
+      "inputs": {
+        "base_url": "https://p4-update.example.test/team//"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "reject",
+      "id": "origin-path-reserved",
+      "inputs": {
+        "base_url": "https://p4-update.example.test/team:a"
+      },
+      "operation": "origin"
+    },
+    {
+      "expected": "accept",
+      "id": "delivery-native",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/",
+        "hops": [
+          "https://p4-update.example.test:8443/team/~stable/storage/dl/releases/immutable-v3/deliveries/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1?opaque=%2f%2e%2e%5C&sig=a%2Bb"
+        ],
+        "kind": "deliveries",
+        "wire_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      },
+      "operation": "delivery"
+    },
+    {
+      "expected": "accept",
+      "id": "delivery-interpreter",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/",
+        "hops": [
+          "https://p4-update.example.test:8443/team/~stable/storage/dl/releases/immutable-v3/transports/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ],
+        "kind": "transports",
+        "wire_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      },
+      "operation": "delivery"
+    },
+    {
+      "expected": "accept",
+      "id": "delivery-private-redirect",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/",
+        "hops": [
+          "https://p4-update.example.test:8443/team/~stable/storage/dl/releases/immutable-v3/deliveries/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1?grant=first",
+          "https://p4-update.example.test:8443/team/~stable/storage/dl/releases/immutable-v3/deliveries/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1?grant=second"
+        ],
+        "kind": "deliveries",
+        "wire_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      },
+      "operation": "delivery"
+    },
+    {
+      "expected": "reject",
+      "id": "delivery-external",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/",
+        "hops": [
+          "https://storage.example.test/object?grant=external"
+        ],
+        "kind": "deliveries",
+        "wire_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      },
+      "operation": "delivery"
+    },
+    {
+      "expected": "reject",
+      "id": "delivery-same-ca-unrelated-host",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/",
+        "hops": [
+          "https://p4-foreign.example.test:8443/team/~stable/storage/dl/releases/immutable-v3/deliveries/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ],
+        "kind": "deliveries",
+        "wire_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      },
+      "operation": "delivery"
+    },
+    {
+      "expected": "reject",
+      "id": "delivery-wrong-port",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/",
+        "hops": [
+          "https://p4-update.example.test:8444/team/~stable/storage/dl/releases/immutable-v3/deliveries/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ],
+        "kind": "deliveries",
+        "wire_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      },
+      "operation": "delivery"
+    },
+    {
+      "expected": "reject",
+      "id": "delivery-wrong-digest",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/",
+        "hops": [
+          "https://p4-update.example.test:8443/team/~stable/storage/dl/releases/immutable-v3/deliveries/b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+        ],
+        "kind": "deliveries",
+        "wire_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      },
+      "operation": "delivery"
+    },
+    {
+      "expected": "reject",
+      "id": "delivery-wrong-kind",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/",
+        "hops": [
+          "https://p4-update.example.test:8443/team/~stable/storage/dl/releases/immutable-v3/transports/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ],
+        "kind": "deliveries",
+        "wire_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      },
+      "operation": "delivery"
+    },
+    {
+      "expected": "reject",
+      "id": "delivery-different-prefix",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/",
+        "hops": [
+          "https://p4-update.example.test:8443/another-project/storage/dl/releases/immutable-v3/deliveries/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ],
+        "kind": "deliveries",
+        "wire_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      },
+      "operation": "delivery"
+    },
+    {
+      "expected": "reject",
+      "id": "delivery-prefix-prefix",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/",
+        "hops": [
+          "https://p4-update.example.test:8443/team/~stable-suffix/storage/dl/releases/immutable-v3/deliveries/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ],
+        "kind": "deliveries",
+        "wire_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      },
+      "operation": "delivery"
+    },
+    {
+      "expected": "reject",
+      "id": "delivery-encoded-traversal",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/",
+        "hops": [
+          "https://p4-update.example.test:8443/outside/%2e%2e/team/~stable/storage/dl/releases/immutable-v3/deliveries/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ],
+        "kind": "deliveries",
+        "wire_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      },
+      "operation": "delivery"
+    },
+    {
+      "expected": "reject",
+      "id": "delivery-dot-traversal",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/",
+        "hops": [
+          "https://p4-update.example.test:8443/outside/../team/~stable/storage/dl/releases/immutable-v3/deliveries/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ],
+        "kind": "deliveries",
+        "wire_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      },
+      "operation": "delivery"
+    },
+    {
+      "expected": "reject",
+      "id": "delivery-encoded-separator",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/",
+        "hops": [
+          "https://p4-update.example.test:8443/team/~stable/storage/dl/releases%2fimmutable-v3/deliveries/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ],
+        "kind": "deliveries",
+        "wire_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      },
+      "operation": "delivery"
+    },
+    {
+      "expected": "reject",
+      "id": "delivery-encoded-backslash",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/",
+        "hops": [
+          "https://p4-update.example.test:8443/team/~stable/storage/dl/releases%5cimmutable-v3/deliveries/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ],
+        "kind": "deliveries",
+        "wire_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      },
+      "operation": "delivery"
+    },
+    {
+      "expected": "reject",
+      "id": "delivery-extra-slash",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/",
+        "hops": [
+          "https://p4-update.example.test:8443/team/~stable/storage/dl/releases/immutable-v3/deliveries/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1/"
+        ],
+        "kind": "deliveries",
+        "wire_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      },
+      "operation": "delivery"
+    },
+    {
+      "expected": "reject",
+      "id": "delivery-fragment",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/",
+        "hops": [
+          "https://p4-update.example.test:8443/team/~stable/storage/dl/releases/immutable-v3/deliveries/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1#ignored"
+        ],
+        "kind": "deliveries",
+        "wire_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      },
+      "operation": "delivery"
+    },
+    {
+      "expected": "reject",
+      "id": "delivery-public-to-private",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/",
+        "hops": [
+          "https://storage.example.test/object?grant=external",
+          "https://p4-update.example.test:8443/team/~stable/storage/dl/releases/immutable-v3/deliveries/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ],
+        "kind": "deliveries",
+        "wire_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      },
+      "operation": "delivery"
+    },
+    {
+      "expected": "reject",
+      "id": "delivery-private-to-public-to-private",
+      "inputs": {
+        "base_url": "https://p4-update.example.test:8443/team/~stable/",
+        "hops": [
+          "https://p4-update.example.test:8443/team/~stable/storage/dl/releases/immutable-v3/deliveries/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "https://storage.example.test/object?grant=external",
+          "https://p4-update.example.test:8443/team/~stable/storage/dl/releases/immutable-v3/deliveries/a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        ],
+        "kind": "deliveries",
+        "wire_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+      },
+      "operation": "delivery"
+    },
+    {
+      "expected": "accept",
+      "id": "tls-valid-ip",
+      "inputs": {
+        "ca_der_file": "certificates/update-ca.der",
+        "chain_pem_file": "certificates/ip-leaf.pem",
+        "host": "127.0.0.1",
+        "key_pem_file": "certificates/ip-leaf-key.pem"
+      },
+      "operation": "tls"
+    },
+    {
+      "expected": "accept",
+      "id": "tls-valid-dns",
+      "inputs": {
+        "ca_der_file": "certificates/update-ca.der",
+        "chain_pem_file": "certificates/dns-leaf.pem",
+        "host": "p4-update.example.test",
+        "key_pem_file": "certificates/dns-leaf-key.pem"
+      },
+      "operation": "tls"
+    },
+    {
+      "expected": "accept",
+      "id": "tls-valid-provider",
+      "inputs": {
+        "ca_der_file": "certificates/provider-ca.der",
+        "chain_pem_file": "certificates/provider-leaf.pem",
+        "host": "p4-provider.example.test",
+        "key_pem_file": "certificates/provider-leaf-key.pem"
+      },
+      "operation": "tls"
+    },
+    {
+      "expected": "accept",
+      "id": "tls-valid-provider-ip",
+      "inputs": {
+        "ca_der_file": "certificates/provider-ca.der",
+        "chain_pem_file": "certificates/provider-ip-leaf.pem",
+        "host": "127.0.0.1",
+        "key_pem_file": "certificates/provider-ip-leaf-key.pem"
+      },
+      "operation": "tls"
+    },
+    {
+      "expected": "reject",
+      "id": "tls-wrong-ip",
+      "inputs": {
+        "ca_der_file": "certificates/update-ca.der",
+        "chain_pem_file": "certificates/ip-leaf.pem",
+        "host": "127.0.0.2",
+        "key_pem_file": "certificates/ip-leaf-key.pem"
+      },
+      "operation": "tls"
+    },
+    {
+      "expected": "reject",
+      "id": "tls-dns-is-not-ip-san",
+      "inputs": {
+        "ca_der_file": "certificates/update-ca.der",
+        "chain_pem_file": "certificates/dns-ip-leaf.pem",
+        "host": "127.0.0.1",
+        "key_pem_file": "certificates/dns-ip-leaf-key.pem"
+      },
+      "operation": "tls"
+    },
+    {
+      "expected": "reject",
+      "id": "tls-wrong-name",
+      "inputs": {
+        "ca_der_file": "certificates/update-ca.der",
+        "chain_pem_file": "certificates/dns-leaf.pem",
+        "host": "p4-foreign.example.test",
+        "key_pem_file": "certificates/dns-leaf-key.pem"
+      },
+      "operation": "tls"
+    },
+    {
+      "expected": "reject",
+      "id": "tls-wrong-ca",
+      "inputs": {
+        "ca_der_file": "certificates/update-ca.der",
+        "chain_pem_file": "certificates/wrong-ca-leaf.pem",
+        "host": "127.0.0.1",
+        "key_pem_file": "certificates/wrong-ca-leaf-key.pem"
+      },
+      "operation": "tls"
+    },
+    {
+      "expected": "reject",
+      "id": "tls-wrong-purpose",
+      "inputs": {
+        "ca_der_file": "certificates/update-ca.der",
+        "chain_pem_file": "certificates/wrong-purpose-leaf.pem",
+        "host": "p4-update.example.test",
+        "key_pem_file": "certificates/wrong-purpose-leaf-key.pem"
+      },
+      "operation": "tls"
+    },
+    {
+      "expected": "reject",
+      "id": "tls-expired-leaf",
+      "inputs": {
+        "ca_der_file": "certificates/update-ca.der",
+        "chain_pem_file": "certificates/expired-leaf.pem",
+        "host": "p4-update.example.test",
+        "key_pem_file": "certificates/expired-leaf-key.pem"
+      },
+      "operation": "tls"
+    },
+    {
+      "expected": "reject",
+      "id": "tls-future-leaf",
+      "inputs": {
+        "ca_der_file": "certificates/update-ca.der",
+        "chain_pem_file": "certificates/future-leaf.pem",
+        "host": "p4-update.example.test",
+        "key_pem_file": "certificates/future-leaf-key.pem"
+      },
+      "operation": "tls"
+    },
+    {
+      "expected": "reject",
+      "id": "tls-expired-anchor",
+      "inputs": {
+        "ca_der_file": "certificates/expired-ca.der",
+        "chain_pem_file": "certificates/expired-ca-leaf.pem",
+        "host": "p4-update.example.test",
+        "key_pem_file": "certificates/expired-ca-leaf-key.pem"
+      },
+      "operation": "tls"
+    },
+    {
+      "expected": "accept",
+      "id": "tls-unrelated-name-when-matched",
+      "inputs": {
+        "ca_der_file": "certificates/update-ca.der",
+        "chain_pem_file": "certificates/foreign-leaf.pem",
+        "host": "p4-foreign.example.test",
+        "key_pem_file": "certificates/foreign-leaf-key.pem"
+      },
+      "operation": "tls"
+    }
+  ],
+  "files_sha256": {
+    "ca-values/bad-self-signature.txt": "1819ff2d23eca8699bdef19777f875b63e55d1580faca67daefa970191fca4d2",
+    "ca-values/concatenated-roots.txt": "57243cb2286c4944f299ed138ebb29a19fdbbe27859302943a7f8cd380f8efcc",
+    "ca-values/duplicate-extension.txt": "21b968e7fc2528e020250199daf90c41748a595c397a57bc85dad1fcbfa25092",
+    "ca-values/empty-ca.txt": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "ca-values/expired-ca.txt": "580b2e3ad4598ec438052bc6443df340c8bd2a6c186c1ad9bc9233a0683862e8",
+    "ca-values/extended-key-usage.txt": "7437299bff6126fe488b703aab96bf23b12d234302622cb8fa698ebf4f35f2e4",
+    "ca-values/file-reference.txt": "9d7fd2809249ea2cc46d05f8b9883da8e47af19f9896ddf43388522444af9928",
+    "ca-values/inhibit-any-policy.txt": "f371db7de6cfe394fd0ce8c787c4e9487d5274d4ae069cdcd6f388d04bceab1e",
+    "ca-values/malformed-extension.txt": "127ff321de82b1167badba6d2df618c80538ab144e98a50fddb7bd5bb016176d",
+    "ca-values/missing-padding.txt": "c2226773713e7711ad04536f42fb168c702f8d26403ea8ed305e214ca016f3a8",
+    "ca-values/name-constraints.txt": "46036d73d846f3c8e16076cc030628100c249c8c43c185e80929a9d0fc62c5e2",
+    "ca-values/no-basic-constraints.txt": "778d720642007f17aa77a2c49d9168f2aa21397cce3eb04d99c54fc0034ec246",
+    "ca-values/no-cert-sign.txt": "baaad1da5ecb7162ac488d358b535b0a73eb669e2f976ae1b4205c777deebb2e",
+    "ca-values/non-minimal-length.txt": "e3b4d648b2041c142cc6a3c791285070d950daf90e96e7c53536e107a590f935",
+    "ca-values/noncanonical-padding-bits.txt": "bff75dd1b6b378d1eb9b8df371f0d4f74a4f1863c9f89b2868223b02554d4e53",
+    "ca-values/not-self-issued.txt": "00eead44c4a3f7aa76bc76c87fc1a261b29dc732ae0125638bfa59edc737d512",
+    "ca-values/not-yet-valid.txt": "abcd0b5bb818354f4e4e4697513beae0ad25d28cf239939406e938484c55e4b3",
+    "ca-values/oversize-decoded.txt": "bb72cff88c8ef399af00e3216bf22f26921b44f1c08dd38c235764deb2e67b04",
+    "ca-values/oversize-encoded.txt": "ba2b0376d388cd7238015b1e380cf6c39556ab29e87809995f8b9ad85a653101",
+    "ca-values/path-length.txt": "920ed1f76dbf858a8eb625e87def5bb68576d9be774350de748f847653b67f3a",
+    "ca-values/pem.txt": "fe6fb682d3dff02cf1b23b29846efaa4fb0309e4d65b18568b1e54fae5311518",
+    "ca-values/policy-constraints.txt": "a3b2371172204ec3db63ab013f39ceb7963a267ae349294faeb8879c3d218337",
+    "ca-values/policy-mappings.txt": "ca98a4dbdfa1562cb46aec942530da906f023caf20d8bb5c2809280d56d845d9",
+    "ca-values/self-issued-by-other-key.txt": "1a9a46c50b41574a76d864d30143b1f60de58f0f94df6165d0d67278e2a60e7c",
+    "ca-values/self-issued-leaf.txt": "aae364d8568e3960184ba5d21daec293d4299f9596cdf8d7a053e0969fd2c643",
+    "ca-values/space-in-base64.txt": "a3d66bb76c09cd828d4812d8005bd81a0f6fdb07a42b329b4888ea0a90302ec3",
+    "ca-values/trailing-der.txt": "a4a5b26b10a3e5bbb96994e3435d234a103404647e14d929a7e34ef83983df32",
+    "ca-values/truncated-der.txt": "b59be789110e39de5d20a9de1de65c9d3606f17ac9a5f148df7b36323209314d",
+    "ca-values/unknown-critical.txt": "623185cee3fbd4c06729b3e6696d30006d935e3f0929de18be5c36f4c66f3197",
+    "ca-values/url-reference.txt": "343a4bc54a9d0cd6d4c015a086dd02d14ff0cfa83089455e48fafc1de696372b",
+    "ca-values/urlsafe-alphabet.txt": "1673bbdc7375a42473be87092bace4a41bd1991172814673e1bdca28b3e3a464",
+    "ca-values/valid-exact-8192.txt": "46896bcbbd5650f45b4d85f854435538d168eb77501cc8707e33f911f4bd2755",
+    "ca-values/valid-no-key-usage.txt": "03ce1deb9a4bfacc0a13b452cbde992abc9dab83e465b13f50d947cb3cfe2560",
+    "ca-values/valid-root.txt": "19f7b6f65c3ab7f6c6c32b163d0a2685b93437ca71463711dea864251dc0f911",
+    "certificates/dns-ip-leaf-key.pem": "ea16851780cbd4a37158e3639fbf64b0aa8ed085b13f6f91ba0da55840c7ae28",
+    "certificates/dns-ip-leaf.der": "6b17b700ebf7535cc7ab4bb3e6a2f3953890c6623f359fbf73f2e3b44e3ee6b3",
+    "certificates/dns-ip-leaf.pem": "afceccd1444aabe24ece091b0d853533089c69dd903a069c2061a7859d0bb83f",
+    "certificates/dns-leaf-key.pem": "56ec5c7aeddd72d92ecc6f7cf7ca1062c605609bce2addf673f7318977a6bbf0",
+    "certificates/dns-leaf.der": "f38b329ef64d593a3f5a6ba89fd4db262921ac7f88e52e121787e7f16ef6865d",
+    "certificates/dns-leaf.pem": "02b3e96960165f524280926c3771063a1c2bad2cabe214f0f43837fb60091527",
+    "certificates/expired-ca-key.pem": "7ec7879c33b87bc0b5b9bff99fd378090782a8a96d4810d61a5adb2c87313c94",
+    "certificates/expired-ca-leaf-key.pem": "e5152b5bb1dd766a9f9441c3f8d53f6a69dd622fc61308c481d2ba2edc6e4b4e",
+    "certificates/expired-ca-leaf.der": "209c19e17a220ee87f27c1eae32f7532d8acfbf8563504295ff5553f60d4a0a5",
+    "certificates/expired-ca-leaf.pem": "32872c23599bbf584d0f394e9bb6da35d0a20c3af761b271272ad3500dc63431",
+    "certificates/expired-ca.der": "6f1a371bda22337aef1911900fcfd995639f5db06dc611e019a9e32eddd72506",
+    "certificates/expired-ca.pem": "130186c54154e545334137416493f278dde87b59d5fa46a23d69f9e9d4ad635f",
+    "certificates/expired-leaf-key.pem": "71589c890177aa7e24cccf9c9a88da435ab8e0705490cdfe3f5585ddb4391a61",
+    "certificates/expired-leaf.der": "2eec4454b505b450e17486d4e3ba31047e08e991f0551addbe8edf8177ed7cce",
+    "certificates/expired-leaf.pem": "1bad170d108f0354c18c11cb1fb21f1d1fd07a3f403a219850a287a30543938d",
+    "certificates/foreign-leaf-key.pem": "4e66945d0ff7dfd9641b842ef98ba9d0e344440c8306ce88b5b82f3a4b5ae658",
+    "certificates/foreign-leaf.der": "1c5dae3d051919e24768a6019518deb2392996872927c03d35285c32e4c45f75",
+    "certificates/foreign-leaf.pem": "c7098c2891dfbcded4fa8f1c8285534e6ddb716ab57625929054b61f50670bcc",
+    "certificates/future-ca-key.pem": "dd563104844c41d146c7315df6369b8766bc1d80b488b9091faa4b4e0af29049",
+    "certificates/future-ca.der": "a813f062a92ffbff43cf4433bb66651ec51ddf6123f1fe102ec2bb42262ccd84",
+    "certificates/future-ca.pem": "4d00d8a8dc86185ba4bc08b232cb172855002bf82bbef149ce5b1e1f44965837",
+    "certificates/future-leaf-key.pem": "5d84c1c535993143e4c64a751b2a4cedca318d44ad89d9fb823cff4b45a949c7",
+    "certificates/future-leaf.der": "35769f275b7be78bc6c880c4453f7daf1dd66f41fa3dba643798a1c42a531838",
+    "certificates/future-leaf.pem": "5ddd1eaeb67821c609991ec70bf409aaa34afb5ca80f27d63a42778bc65ec86f",
+    "certificates/ip-leaf-key.pem": "d07bdd28570862f75c40ac9f400e929d1e6c5798128e468540394f0390d40da9",
+    "certificates/ip-leaf.der": "6d4369a1488f1fda72f67ca5bac063813d1431cd47b1afb48d93ea98bfc28b80",
+    "certificates/ip-leaf.pem": "6af582d8cb0d8526155a26e87d15f4c509e11dfa103828f25c5a4e5fd5236073",
+    "certificates/provider-ca-key.pem": "773943927536bf1362a376ef6f89cb4d56fed429f6dfe2c2e4e4bcfac72dd304",
+    "certificates/provider-ca.der": "2ab7b6e9a96c449805d0ebbc00d6f71ca2fac9ee084e9f9da8834ff4e2567079",
+    "certificates/provider-ca.pem": "a95020ae4d80cccb5a8e81e9c81f9aeb8e3fb5e4ae35431f4b35aa4da0ebe027",
+    "certificates/provider-ip-leaf-key.pem": "52295d9fd7be8a7b8bb207a318a79c312ff111500a613931d97c31b9defdd40b",
+    "certificates/provider-ip-leaf.der": "6a713018e5a76b4e245f22144aa772c4a4ccc38a0b53386c2f32aec8cc0c988b",
+    "certificates/provider-ip-leaf.pem": "9da70f9c397c2148f7fcb16cf1e185a2a5ae0549471ed02b262d352af14749c7",
+    "certificates/provider-leaf-key.pem": "b44778a36c81128b549673c30c88174fd43d1d9f0431f0f9e5bcffa85fd5a95c",
+    "certificates/provider-leaf.der": "52191a8038368a4006817b800ad88963336a361cf258796ffc7711c6678a82f7",
+    "certificates/provider-leaf.pem": "7b7a8cdaf812f3fe59c3be970143f9ea1625cd99c76250dc54b42b2cabbffde6",
+    "certificates/update-ca-key.pem": "da49eb8b5292535cb61d6038834eb96b109c12ee133aaf13e047be542474cae0",
+    "certificates/update-ca.der": "87497d6affa0a324fad93535d431dfc0779368f4f7ad55cec64ffc32197c41c0",
+    "certificates/update-ca.pem": "fe6fb682d3dff02cf1b23b29846efaa4fb0309e4d65b18568b1e54fae5311518",
+    "certificates/wrong-ca-leaf-key.pem": "f3ac1361d4d225aab112ac523b5413e93e0d7a9acf2bee11d058de7d8a889aed",
+    "certificates/wrong-ca-leaf.der": "7ea105aee2fbcf3a543253eae5bfab9eef21fe1dd6734d1b8820473a42e2440d",
+    "certificates/wrong-ca-leaf.pem": "d1db56faf6058e3690adc7eae68ebd5c20fdb4e3d1e9b0da9bdf02895fab65a3",
+    "certificates/wrong-purpose-leaf-key.pem": "8240bc7ca6efd025030d6838f8b22899987399c2860a5efea52b94f78a12dd35",
+    "certificates/wrong-purpose-leaf.der": "7359d20e788b76601f75e51cd43ce1caf1e565ea8ce8d1e295fcbb45d09d47a1",
+    "certificates/wrong-purpose-leaf.pem": "78145121c0a2f94cc71ac6369ffbb6d66a3eae52cdd6ad6adc539fa0b071be60",
+    "yaml/yaml-absent.yaml": "a4082739b0a81764c92a8b11e770db07787cf5a25f04c8b348a615c9c4e2bbba",
+    "yaml/yaml-alias.yaml": "e22c8a68514d792505e12c2a835de1e9a844a38ea89ccebcdfb14ff4c202a7cf",
+    "yaml/yaml-anchor.yaml": "9c2912d386de8b7aa212119486a976da00013756335b5cdde2f83c8347f57aeb",
+    "yaml/yaml-comment.yaml": "3ff18ad104441d7251ad74a209e70edda966f422c5c2bf74381ed123f7a4a5b8",
+    "yaml/yaml-default-base.yaml": "857a0789e7aa089eae01e871d518b98bffda7b87902e206416f3beb9828a57e3",
+    "yaml/yaml-development-implicit.yaml": "e5dc3afd1ba1ecee814f36305d9d0d507d88736b636714fd3c8ba77db2ee72f1",
+    "yaml/yaml-development.yaml": "65ad269481decfbf78d0150b652509368e25e64d7740ace86519c65b059e474a",
+    "yaml/yaml-duplicate.yaml": "27c16cb171aef06c4c4ad482de2029263c11cfdb3c308656cc6ad1f770c66b0a",
+    "yaml/yaml-empty.yaml": "dee166c87e8f9f0ad8ff576d75fa43ed14bccc8d91d991092eaab5ace0bd2888",
+    "yaml/yaml-flat-and-nested.yaml": "e8b84afcc852d07d5e206370f571528574e2bcd47b0749d279948c0af8fce85c",
+    "yaml/yaml-fold.yaml": "1ef40849b748b50e59cb0fa31f2aba71765fc410203f56d455b76090cf0e72b4",
+    "yaml/yaml-indented.yaml": "310c5a5b2805a2c40d6ba39bfc815d0c0e33a90c3f20cf9ad62bdaf19d17a36b",
+    "yaml/yaml-inline.yaml": "e14ec130a115c55fdf74357b92937f7398886c42e7427040222edb80043d20b0",
+    "yaml/yaml-invalid-base.yaml": "e61d92f6d955b321257108372ee72a01a67c020ea79cba60099bd1973b54b811",
+    "yaml/yaml-leading-space.yaml": "76eeb062e38e7f06b05fee345c4048fb7986a5f07f992069d0e9dfc27673e63b",
+    "yaml/yaml-legacy.yaml": "c423510f5712ff5fd5bfa32bcd55c8d3861711ae732445e454445ffeac04d4b7",
+    "yaml/yaml-nested.yaml": "4460938f6139002185f5ece7036a1fb8537c26d579ea27450e920f2b5060fdf7",
+    "yaml/yaml-null.yaml": "e79796d5d9bc8a62a44926513b6f838dcdabca4b81c0f01118b618b620bd68df",
+    "yaml/yaml-quoted-key.yaml": "5bd211efe0000261dcc01999a23ce32184e49f8ef5c941c1af149caa4d996e36",
+    "yaml/yaml-quoted-value.yaml": "89c106a2f0cabd7b51412e19e7f7f01cc9b25f342346fed6b6ee2fba5fc09490",
+    "yaml/yaml-tag.yaml": "61a9a4edfa046a03e6a3b24d3922f87950b168a3ead03658cb264fc7f1b3da28",
+    "yaml/yaml-trailing-space.yaml": "17ebc758fe50d184ddf3f4cb34308ce37a41737a1d2e4919bafddeb337e87164",
+    "yaml/yaml-unsupported-profile.yaml": "fcbf077efc2019cd4f6414c80fe6ec74985637bb4fe0e1f1e9f7fa5ccfbab506",
+    "yaml/yaml-valid-diversified.yaml": "b3ffd744458278f6ec6489366148e52e01fbe6410b2f568564a84b604a40b52b",
+    "yaml/yaml-valid.yaml": "08bb9c97048c6482c0d91af4512abc656b3ee1e4c72e52d2dbecf497480e1aa4"
+  },
+  "validation_time": "2030-01-01T00:00:00Z",
+  "version": 1
+}

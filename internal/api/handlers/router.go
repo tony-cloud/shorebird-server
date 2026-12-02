@@ -14,6 +14,7 @@ import (
 	authpkg "github.com/shorebird-server/internal/auth"
 	"github.com/shorebird-server/internal/db"
 	"github.com/shorebird-server/internal/email"
+	wire "github.com/shorebird-server/internal/selection/v3"
 	"github.com/shorebird-server/internal/storage"
 )
 
@@ -22,6 +23,7 @@ var openAPISpec []byte
 
 // RouterOptions are optional router components.
 type RouterOptions struct {
+	V3      *V3Config
 	Signing SigningConfig
 	// ServerUpdate adds the administrator self-update API (nil: not mounted).
 	ServerUpdate *ServerUpdateHandler
@@ -52,6 +54,7 @@ func NewRouterWithOptions(authService *authpkg.Service, database db.Store, store
 		MaxAge:           300,
 	}))
 
+	v3 := &v3Service{db: database, storage: store, config: opts.V3}
 	// Initialize handlers
 	signingHandler := &SigningHandler{DB: database}
 	if len(opts.Signing.MasterKey) > 0 {
@@ -62,7 +65,7 @@ func NewRouterWithOptions(authService *authpkg.Service, database db.Store, store
 	appHandler := &AppHandler{DB: database}
 	channelHandler := &ChannelHandler{DB: database}
 	orgHandler := &OrganizationHandler{DB: database}
-	releaseHandler := &ReleaseHandler{DB: database, Storage: store, BaseURL: baseURL, Signing: signingHandler}
+	releaseHandler := &ReleaseHandler{V3: opts.V3, DB: database, Storage: store, BaseURL: baseURL, Signing: signingHandler}
 	patchHandler := &PatchHandler{DB: database, Storage: store, Signing: signingHandler}
 	metricsHandler := &MetricsHandler{DB: database}
 	deviceHandler := &DeviceHandler{DB: database, Storage: store, PatchDelivery: patchDelivery, Signing: signingHandler}
@@ -76,6 +79,10 @@ func NewRouterWithOptions(authService *authpkg.Service, database db.Store, store
 	if opts.ServerUpdate != nil && opts.ServerUpdate.LocalSecret != "" {
 		opts.ServerUpdate.LocalRoutes(r)
 	}
+	r.Get("/api/v1/schemas/selection-v3.json", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/schema+json")
+		w.Write(wire.WireSchema())
+	})
 	r.Get("/openapi.yaml", serveOpenAPISpec)
 	r.Get("/api/v1/openapi.yaml", serveOpenAPISpec)
 	// Short-lived transfer grants are issued only by the authenticated API.
@@ -84,6 +91,7 @@ func NewRouterWithOptions(authService *authpkg.Service, database db.Store, store
 
 	// --- Local storage upload/download (used when STORAGE_DRIVER=local) ---
 	r.Route("/storage", func(r chi.Router) {
+		r.Put("/upload/{scope}/*", storageHandler.Upload)
 		r.Post("/upload/{scope}/*", storageHandler.Upload)
 		r.Get("/dl/{scope}/*", storageHandler.Download)
 	})
@@ -108,7 +116,10 @@ func NewRouterWithOptions(authService *authpkg.Service, database db.Store, store
 	// --- API v1 routes ---
 	r.Route("/api/v1", func(r chi.Router) {
 		// Public endpoints (no auth required - called by devices)
-		r.Post("/patches/check", deviceHandler.PatchCheck)
+		r.Post("/patches/check", v3.deviceRoute(deviceHandler.PatchCheck))
+		r.Post("/patches/update-authority", v3.device("authority-request", (*operation).publicAuthority))
+		r.Post("/patches/key-challenges", v3.device("challenge-request", (*operation).challenge))
+		r.Post("/patches/key-redemptions", v3.device("redemption-request", (*operation).redeem))
 		r.Post("/patches/events", deviceHandler.PatchEvents)
 
 		// Authenticated endpoints
@@ -145,13 +156,19 @@ func NewRouterWithOptions(authService *authpkg.Service, database db.Store, store
 			// Releases
 			r.Get("/apps/{appId}/releases", releaseHandler.GetReleases)
 			r.Post("/apps/{appId}/releases", releaseHandler.CreateRelease)
-			r.Patch("/apps/{appId}/releases/{releaseId}", releaseHandler.UpdateRelease)
+			r.Put("/apps/{appId}/releases/{releaseId}/update-authority", v3.editor("authority-put", (*operation).putAuthority))
+			r.Get("/apps/{appId}/releases/{releaseId}/update-authority", v3.editor("authority-get", (*operation).editorAuthority))
+			r.Post("/apps/{appId}/releases/{releaseId}/patches", v3.editor("reserve-request", (*operation).reserve))
+			r.Post("/apps/{appId}/releases/{releaseId}/patches/{patchId}/promote", v3.editor("patch-eligibility-request", (*operation).eligibility))
+			r.Post("/apps/{appId}/patches/{patchId}/artifacts/{artifactId}/finalize", v3.editor("artifact-finalize-request", (*operation).finalize))
+			r.Put("/apps/{appId}/releases/{releaseId}/installation-bindings/{clientIdHash}", v3.editor("binding-request", (*operation).putBinding))
+			r.Patch("/apps/{appId}/releases/{releaseId}", v3.releaseRoute("activation-request", (*operation).activate, releaseHandler.UpdateRelease))
 			r.Delete("/apps/{appId}/releases/{releaseId}", releaseHandler.DeleteRelease)
 
 			r.Put("/apps/{appId}/releases/{releaseId}/selection-scopes/{platform}/{arch}", releaseHandler.PutSelectionScope)
 			r.Get("/apps/{appId}/releases/{releaseId}/selection-scopes", releaseHandler.GetSelectionScopes)
-			r.Put("/apps/{appId}/releases/{releaseId}/variants/{variantId}", releaseHandler.PutVariant)
-			r.Post("/apps/{appId}/releases/{releaseId}/selections", releaseHandler.AssignSelection)
+			r.Put("/apps/{appId}/releases/{releaseId}/variants/{variantId}", v3.releaseRoute("mapping-request", (*operation).mapping, releaseHandler.PutVariant))
+			r.Post("/apps/{appId}/releases/{releaseId}/selections", v3.releaseRoute("assignment-request", (*operation).assign, releaseHandler.AssignSelection))
 			// Release artifacts
 			r.Post("/apps/{appId}/releases/{releaseId}/artifacts", releaseHandler.CreateReleaseArtifact)
 			r.Get("/apps/{appId}/releases/{releaseId}/artifacts", releaseHandler.GetReleaseArtifacts)
@@ -161,15 +178,15 @@ func NewRouterWithOptions(authService *authpkg.Service, database db.Store, store
 			r.Patch("/apps/{appId}/patches/{patchId}", patchHandler.UpdatePatch)
 
 			// Patch artifacts
-			r.Post("/apps/{appId}/patches/{patchId}/artifacts", patchHandler.CreatePatchArtifact)
+			r.Post("/apps/{appId}/patches/{patchId}/artifacts", v3.releaseRoute("artifact-create-request", (*operation).createArtifact, patchHandler.CreatePatchArtifact))
 
 			// Patch listing and promotion
 			r.Get("/apps/{appId}/releases/{releaseId}/patches", patchHandler.GetPatches)
 			r.Post("/apps/{appId}/patches/promote", patchHandler.PromotePatch)
 
 			// Rollback
-			r.Post("/apps/{appId}/releases/{releaseId}/patches/{patchId}/rollback", patchHandler.RollbackPatch)
-			r.Post("/apps/{appId}/releases/{releaseId}/patches/{patchId}/rollforward", patchHandler.RollforwardPatch)
+			r.Post("/apps/{appId}/releases/{releaseId}/patches/{patchId}/rollback", v3.releaseRoute("patch-eligibility-request", (*operation).eligibility, patchHandler.RollbackPatch))
+			r.Post("/apps/{appId}/releases/{releaseId}/patches/{patchId}/rollforward", v3.releaseRoute("patch-eligibility-request", (*operation).eligibility, patchHandler.RollforwardPatch))
 			r.Post("/apps/{appId}/patches/rollback", deviceHandler.RollbackPatch)
 
 			// Diagnostics

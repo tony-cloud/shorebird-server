@@ -20,7 +20,8 @@ import (
 // under <baseDir>/patches/. Both namespaces require expiring download grants.
 // Original patches use the private releases namespace; patches holds ciphertext.
 type LocalStore struct {
-	baseDir string
+	baseDir       string
+	syncDirectory func(string) error
 	// serverBaseURL is the external URL of this server (e.g. http://localhost:8080).
 	// Used when generating download URLs for device-side patch checks.
 	serverBaseURL string
@@ -43,7 +44,7 @@ func NewLocalStore(baseDir, serverBaseURL, uploadSecret string) (*LocalStore, er
 	if serverBaseURL == "" {
 		serverBaseURL = "http://localhost:8080"
 	}
-	return &LocalStore{baseDir: abs, serverBaseURL: serverBaseURL, uploadSecret: uploadSecret}, nil
+	return &LocalStore{baseDir: abs, syncDirectory: syncDir, serverBaseURL: serverBaseURL, uploadSecret: uploadSecret}, nil
 }
 
 func (s *LocalStore) BackendName() string { return "Local filesystem" }
@@ -117,6 +118,9 @@ func (s *LocalStore) GeneratePublicDownloadURL(_ context.Context, objectKey stri
 
 // UploadObject writes data directly to the local filesystem.
 func (s *LocalStore) UploadObject(_ context.Context, objectKey string, reader io.Reader, _ int64, _ string, isPublic bool) error {
+	if reservedObject(objectKey) {
+		return ErrImmutable
+	}
 	scope := "releases"
 	if isPublic {
 		scope = "patches"

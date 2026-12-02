@@ -65,6 +65,10 @@ func (h *DeviceHandler) PatchCheck(w http.ResponseWriter, r *http.Request) {
 	// Find the release by app and version
 	release, err := h.DB.GetReleaseByAppIDAndVersion(r.Context(), appID, req.ReleaseVersion)
 	if err != nil {
+		if !db.NoRow(err) {
+			respondCodedError(w, 503, "service_unavailable", "service_unavailable")
+			return
+		}
 		if req.SelectionProtocol == 2 {
 			selectionFailure(w, conflict("selection_scope_incomplete"))
 			return
@@ -81,7 +85,7 @@ func (h *DeviceHandler) PatchCheck(w http.ResponseWriter, r *http.Request) {
 		h.selectionCheck(w, r, req, release.ID)
 		return
 	}
-	if release.SelectionProtocol == 2 {
+	if release.SelectionProtocol >= 2 {
 		selectionFailure(w, conflict("selection_protocol_mismatch"))
 		return
 	}
@@ -328,6 +332,10 @@ func (h *DeviceHandler) RollbackPatch(w http.ResponseWriter, r *http.Request) {
 	release, err := h.DB.GetReleaseByID(r.Context(), req.ReleaseID)
 	if err != nil || release.AppID != appID {
 		respondError(w, http.StatusNotFound, "Release not found for this app", nil)
+		return
+	}
+	if release.SelectionProtocol == 3 {
+		selectionFailure(w, conflict("selection_protocol_mismatch"))
 		return
 	}
 	patches, err := h.DB.GetPatchesByReleaseID(r.Context(), req.ReleaseID)

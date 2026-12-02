@@ -780,7 +780,7 @@ func (db *PgStore) RollbackPatch(ctx context.Context, releaseID, patchNumber int
 // GetRolledBackPatchNumbers returns all rolled-back patch numbers for a release.
 func (db *PgStore) GetRolledBackPatchNumbers(ctx context.Context, releaseID int) ([]int, error) {
 	rows, err := db.query(ctx,
-		`SELECT patch_number FROM rolled_back_patches WHERE release_id = $1`, releaseID)
+		rolledBackNumbers, releaseID)
 	if err != nil {
 		return nil, err
 	}

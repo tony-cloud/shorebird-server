@@ -82,6 +82,7 @@ var _ sql.Scanner = (*ShorebirdTime)(nil)
 // Store is the database abstraction. Both PostgreSQL and SQLite
 // backends implement this interface.
 type Store interface {
+ AuthorityStore
 	SelectionStore
 	Close()
 

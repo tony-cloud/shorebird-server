@@ -20,7 +20,7 @@ type UploadProxyConfig struct {
 }
 
 func validUploadKey(scope, key string) bool {
-	if scope != "releases" && scope != "patches" || key == "" || strings.ContainsAny(key, "\\\x00") {
+	if scope != "releases" && scope != "patches" || reservedObject(key) || key == "" || strings.ContainsAny(key, "\\\x00") {
 		return false
 	}
 	for _, part := range strings.Split(key, "/") {
@@ -36,10 +36,17 @@ func signUploadGrant(secret, scope, key string, expires, size int64) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 func (cfg UploadProxyConfig) generate(scope, key string, expiry time.Duration, size int64) (string, error) {
+	if expiry <= 0 {
+		return "", fmt.Errorf("invalid upload grant expiry")
+	}
+	return cfg.generateUntil(scope, key, time.Now().Add(expiry).Unix(), size)
+}
+
+func (cfg UploadProxyConfig) generateUntil(scope, key string, expires, size int64) (string, error) {
 	if cfg.BaseURL == "" || cfg.Secret == "" {
 		return "", fmt.Errorf("storage multipart upload proxy is not configured")
 	}
-	if !validUploadKey(scope, key) || expiry <= 0 || size <= 0 || size > MaxUploadBytes {
+	if !validUploadKey(scope, key) || expires <= 0 || size <= 0 || size > MaxUploadBytes {
 		return "", fmt.Errorf("invalid upload grant scope, object key, expiry, or size")
 	}
 	base, err := url.Parse(cfg.BaseURL)
@@ -49,7 +56,6 @@ func (cfg UploadProxyConfig) generate(scope, key string, expiry time.Duration, s
 	base.Path = strings.TrimRight(base.Path, "/") + "/storage/upload/" + scope + "/" + key
 	base.RawPath = ""
 	base.Fragment = ""
-	expires := time.Now().Add(expiry).Unix()
 	base.RawQuery = url.Values{"expires": {strconv.FormatInt(expires, 10)}, "size": {strconv.FormatInt(size, 10)}, "token": {signUploadGrant(cfg.Secret, scope, key, expires, size)}}.Encode()
 	return base.String(), nil
 }
@@ -58,4 +64,22 @@ func (cfg UploadProxyConfig) validate(scope, key, token string, expires, size in
 		return false
 	}
 	return hmac.Equal([]byte(token), []byte(signUploadGrant(cfg.Secret, scope, key, expires, size)))
+}
+
+// StagingGrant reconstructs a previously committed upload grant without extending its lifetime.
+type StagingGrant interface {
+	StagingURL(key string, expires, size int64) (string, error)
+}
+
+func (s *LocalStore) StagingURL(key string, expires, size int64) (string, error) {
+	return (UploadProxyConfig{BaseURL: s.serverBaseURL, Secret: s.uploadSecret}).stagingURL(key, expires, size)
+}
+func (s *S3Store) StagingURL(key string, expires, size int64) (string, error) {
+	return s.uploadProxy.stagingURL(key, expires, size)
+}
+func (cfg UploadProxyConfig) stagingURL(key string, expires, size int64) (string, error) {
+	if !strings.HasPrefix(key, "staging-v3/patches/") || expires > time.Now().Add(30*time.Minute).Unix() {
+		return "", fmt.Errorf("invalid patch staging grant")
+	}
+	return cfg.generateUntil("releases", key, expires, size)
 }

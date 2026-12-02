@@ -1,0 +1,2467 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/tony-cloud/shorebird-workspace/docs/schemas/selection-v3-wire.schema.json",
+  "title": "Open Shorebird selection protocol 3 wire objects",
+  "description": "Validate the named object in $defs. Signature, canonical encoding, byte length, decimal range and contextual rules are enforced by scripts/selection_v3.py.",
+  "$defs": {
+    "signature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key_id",
+        "signature"
+      ],
+      "properties": {
+        "key_id": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "signature": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+/]{86}==$"
+        }
+      }
+    },
+    "legacy-envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "payload",
+        "signatures"
+      ],
+      "properties": {
+        "payload": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+          "maxLength": 43692
+        },
+        "signatures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/signature"
+          },
+          "minItems": 1,
+          "maxItems": 64
+        }
+      }
+    },
+    "release-trust": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "contract_version",
+        "root_chain",
+        "delegations"
+      ],
+      "properties": {
+        "schema": {
+          "const": "open-shorebird.release-trust"
+        },
+        "contract_version": {
+          "const": 2
+        },
+        "root_chain": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/legacy-envelope"
+          },
+          "minItems": 0,
+          "maxItems": 16
+        },
+        "delegations": {
+          "$ref": "#/$defs/legacy-envelope"
+        }
+      }
+    },
+    "update-delegation-envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "payload",
+        "signatures"
+      ],
+      "properties": {
+        "payload": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+          "maxLength": 43692
+        },
+        "signatures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/signature"
+          },
+          "minItems": 1,
+          "maxItems": 32
+        }
+      }
+    },
+    "patch-artifact-envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "payload",
+        "signatures"
+      ],
+      "properties": {
+        "payload": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+          "maxLength": 10924
+        },
+        "signatures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/signature"
+          },
+          "minItems": 1,
+          "maxItems": 1
+        }
+      }
+    },
+    "online-selection-envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "payload",
+        "signatures"
+      ],
+      "properties": {
+        "payload": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+          "maxLength": 43692
+        },
+        "signatures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/signature"
+          },
+          "minItems": 1,
+          "maxItems": 1
+        }
+      }
+    },
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "app_id",
+        "release_version",
+        "toolchain_id",
+        "security_profile",
+        "diversification_profile_id"
+      ],
+      "properties": {
+        "app_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        },
+        "release_version": {
+          "type": "string",
+          "pattern": "^[^\\u0000-\\u001F\\u007F]*$",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "1 to 256 UTF-8 bytes."
+        },
+        "toolchain_id": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "security_profile": {
+          "enum": [
+            "hardened",
+            "hardened-diversified"
+          ]
+        },
+        "diversification_profile_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "blob": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sha256",
+        "size"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "size": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "platform",
+        "arch",
+        "runtime_profile",
+        "base_artifact_hash",
+        "host_abi_hash",
+        "manifest_sha256",
+        "primary",
+        "supplement"
+      ],
+      "properties": {
+        "platform": {
+          "enum": [
+            "android",
+            "ios",
+            "linux",
+            "macos",
+            "windows"
+          ]
+        },
+        "arch": {
+          "enum": [
+            "aarch64",
+            "arm",
+            "x86",
+            "x86_64"
+          ]
+        },
+        "runtime_profile": {
+          "enum": [
+            "native-aot",
+            "interpreter-body",
+            "interpreter-structural",
+            "interpreter-full"
+          ]
+        },
+        "base_artifact_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "host_abi_hash": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "manifest_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "primary": {
+          "$ref": "#/$defs/blob"
+        },
+        "supplement": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/blob"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "role-key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key_id",
+        "public_key",
+        "not_before",
+        "not_after"
+      ],
+      "properties": {
+        "key_id": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "public_key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+/]{43}=$"
+        },
+        "not_before": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,10}|1[0-9]{11}|2[0-4][0-9]{10}|25[0-2][0-9]{9}|253[0-3][0-9]{8}|25340[0-1][0-9]{6}|253402[0-2][0-9]{5}|253402300[0-6][0-9]{2}|2534023007[0-8][0-9]{1}|25340230079[0-8]|253402300799)$",
+          "maxLength": 12,
+          "description": "Canonical decimal from 0 through 253402300799."
+        },
+        "not_after": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,10}|1[0-9]{11}|2[0-4][0-9]{10}|25[0-2][0-9]{9}|253[0-3][0-9]{8}|25340[0-1][0-9]{6}|253402[0-2][0-9]{5}|253402300[0-6][0-9]{2}|2534023007[0-8][0-9]{1}|25340230079[0-8]|253402300799)$",
+          "maxLength": 12,
+          "description": "Canonical decimal from 0 through 253402300799."
+        }
+      }
+    },
+    "role-history-item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key_id",
+        "role"
+      ],
+      "properties": {
+        "key_id": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "role": {
+          "enum": [
+            "root",
+            "build-manifest",
+            "artifact-catalog",
+            "patch-artifact",
+            "online-selection"
+          ]
+        }
+      }
+    },
+    "prior": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "generation",
+        "delegation_sha256",
+        "epoch",
+        "grant_sha256"
+      ],
+      "properties": {
+        "generation": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 0 through 9223372036854775807."
+        },
+        "delegation_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "epoch": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 0 through 9223372036854775807."
+        },
+        "grant_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "update-delegation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "version",
+        "release",
+        "generation",
+        "root_version",
+        "root_sha256",
+        "build_delegations_version",
+        "build_delegations_sha256",
+        "issued_at",
+        "expires_at",
+        "targets",
+        "roles",
+        "role_history",
+        "revoked_key_ids"
+      ],
+      "properties": {
+        "schema": {
+          "const": "open-shorebird.update-delegation"
+        },
+        "version": {
+          "const": 3
+        },
+        "release": {
+          "$ref": "#/$defs/release"
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "root_version": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "root_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "build_delegations_version": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "build_delegations_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "issued_at": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,10}|1[0-9]{11}|2[0-4][0-9]{10}|25[0-2][0-9]{9}|253[0-3][0-9]{8}|25340[0-1][0-9]{6}|253402[0-2][0-9]{5}|253402300[0-6][0-9]{2}|2534023007[0-8][0-9]{1}|25340230079[0-8]|253402300799)$",
+          "maxLength": 12,
+          "description": "Canonical decimal from 0 through 253402300799."
+        },
+        "expires_at": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,10}|1[0-9]{11}|2[0-4][0-9]{10}|25[0-2][0-9]{9}|253[0-3][0-9]{8}|25340[0-1][0-9]{6}|253402[0-2][0-9]{5}|253402300[0-6][0-9]{2}|2534023007[0-8][0-9]{1}|25340230079[0-8]|253402300799)$",
+          "maxLength": 12,
+          "description": "Canonical decimal from 0 through 253402300799."
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/target"
+          },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "roles": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "patch-artifact",
+            "online-selection"
+          ],
+          "properties": {
+            "patch-artifact": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/role-key"
+              },
+              "minItems": 1,
+              "maxItems": 32
+            },
+            "online-selection": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/role-key"
+              },
+              "minItems": 1,
+              "maxItems": 32
+            }
+          }
+        },
+        "role_history": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/role-history-item"
+          },
+          "minItems": 1,
+          "maxItems": 256
+        },
+        "revoked_key_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "minItems": 0,
+          "maxItems": 256
+        }
+      }
+    },
+    "patch-artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "version",
+        "release",
+        "target_id",
+        "platform",
+        "arch",
+        "runtime_profile",
+        "base_artifact_hash",
+        "host_abi_hash",
+        "patch_number",
+        "variant_id",
+        "license_type",
+        "format",
+        "encryption",
+        "artifact_key_id",
+        "offline_expires_at",
+        "artifact",
+        "transport",
+        "issued_at",
+        "signer_key_id"
+      ],
+      "properties": {
+        "schema": {
+          "const": "open-shorebird.patch-artifact"
+        },
+        "version": {
+          "const": 3
+        },
+        "release": {
+          "$ref": "#/$defs/release"
+        },
+        "target_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "platform": {
+          "enum": [
+            "android",
+            "ios",
+            "linux",
+            "macos",
+            "windows"
+          ]
+        },
+        "arch": {
+          "enum": [
+            "aarch64",
+            "arm",
+            "x86",
+            "x86_64"
+          ]
+        },
+        "runtime_profile": {
+          "enum": [
+            "native-aot",
+            "interpreter-body",
+            "interpreter-structural",
+            "interpreter-full"
+          ]
+        },
+        "base_artifact_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "host_abi_hash": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "patch_number": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,8}|1[0-9]{9}|20[0-9]{8}|21[0-3][0-9]{7}|214[0-6][0-9]{6}|2147[0-3][0-9]{5}|21474[0-7][0-9]{4}|214748[0-2][0-9]{3}|2147483[0-5][0-9]{2}|21474836[0-3][0-9]{1}|214748364[0-6]|2147483647)$",
+          "maxLength": 10,
+          "description": "Canonical decimal from 1 through 2147483647."
+        },
+        "variant_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "license_type": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "format": {
+          "enum": [
+            "native-aot-image-v1",
+            "open-aot-vmcode-encrypted-v1"
+          ]
+        },
+        "encryption": {
+          "enum": [
+            "transport-aes-256-gcm",
+            "artifact-aes-256-gcm"
+          ]
+        },
+        "artifact_key_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[^\\u0000-\\u001F\\u007F]*$",
+              "minLength": 1,
+              "maxLength": 128,
+              "description": "1 to 128 UTF-8 bytes."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "offline_expires_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(?:0|[1-9][0-9]{0,10}|1[0-9]{11}|2[0-4][0-9]{10}|25[0-2][0-9]{9}|253[0-3][0-9]{8}|25340[0-1][0-9]{6}|253402[0-2][0-9]{5}|253402300[0-6][0-9]{2}|2534023007[0-8][0-9]{1}|25340230079[0-8]|253402300799)$",
+              "maxLength": 12,
+              "description": "Canonical decimal from 0 through 253402300799."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "artifact": {
+          "$ref": "#/$defs/blob"
+        },
+        "transport": {
+          "$ref": "#/$defs/blob"
+        },
+        "issued_at": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,10}|1[0-9]{11}|2[0-4][0-9]{10}|25[0-2][0-9]{9}|253[0-3][0-9]{8}|25340[0-1][0-9]{6}|253402[0-2][0-9]{5}|253402300[0-6][0-9]{2}|2534023007[0-8][0-9]{1}|25340230079[0-8]|253402300799)$",
+          "maxLength": 12,
+          "description": "Canonical decimal from 0 through 253402300799."
+        },
+        "signer_key_id": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      }
+    },
+    "q": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "app_id",
+        "release_version",
+        "platform",
+        "arch",
+        "runtime_profile",
+        "base_artifact_hash",
+        "host_abi_hash",
+        "toolchain_id",
+        "security_profile",
+        "diversification_profile_id",
+        "manifest_sha256",
+        "client_id_hash",
+        "channel",
+        "nonce",
+        "prior"
+      ],
+      "properties": {
+        "app_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        },
+        "release_version": {
+          "type": "string",
+          "pattern": "^[^\\u0000-\\u001F\\u007F]*$",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "1 to 256 UTF-8 bytes."
+        },
+        "platform": {
+          "enum": [
+            "android",
+            "ios",
+            "linux",
+            "macos",
+            "windows"
+          ]
+        },
+        "arch": {
+          "enum": [
+            "aarch64",
+            "arm",
+            "x86",
+            "x86_64"
+          ]
+        },
+        "runtime_profile": {
+          "enum": [
+            "native-aot",
+            "interpreter-body",
+            "interpreter-structural",
+            "interpreter-full"
+          ]
+        },
+        "base_artifact_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "host_abi_hash": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "toolchain_id": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "security_profile": {
+          "enum": [
+            "hardened",
+            "hardened-diversified"
+          ]
+        },
+        "diversification_profile_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "manifest_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "client_id_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "channel": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "nonce": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "prior": {
+          "$ref": "#/$defs/prior"
+        }
+      }
+    },
+    "descriptor-scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "app_id",
+        "release_version",
+        "platform",
+        "arch",
+        "runtime_profile",
+        "base_artifact_hash",
+        "host_abi_hash",
+        "client_id_hash"
+      ],
+      "properties": {
+        "app_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        },
+        "release_version": {
+          "type": "string",
+          "pattern": "^[^\\u0000-\\u001F\\u007F]*$",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "1 to 256 UTF-8 bytes."
+        },
+        "platform": {
+          "enum": [
+            "android",
+            "ios",
+            "linux",
+            "macos",
+            "windows"
+          ]
+        },
+        "arch": {
+          "enum": [
+            "aarch64",
+            "arm",
+            "x86",
+            "x86_64"
+          ]
+        },
+        "runtime_profile": {
+          "enum": [
+            "native-aot",
+            "interpreter-body",
+            "interpreter-structural",
+            "interpreter-full"
+          ]
+        },
+        "base_artifact_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "host_abi_hash": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "client_id_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "descriptor-target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "patch_number",
+        "artifact_hash",
+        "encryption",
+        "artifact_key_id"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "base",
+            "patch"
+          ]
+        },
+        "patch_number": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(?:[1-9][0-9]{0,8}|1[0-9]{9}|20[0-9]{8}|21[0-3][0-9]{7}|214[0-6][0-9]{6}|2147[0-3][0-9]{5}|21474[0-7][0-9]{4}|214748[0-2][0-9]{3}|2147483[0-5][0-9]{2}|21474836[0-3][0-9]{1}|214748364[0-6]|2147483647)$",
+              "maxLength": 10,
+              "description": "Canonical decimal from 1 through 2147483647."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "artifact_hash": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "encryption": {
+          "enum": [
+            "none",
+            "transport-aes-256-gcm",
+            "artifact-aes-256-gcm"
+          ]
+        },
+        "artifact_key_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[^\\u0000-\\u001F\\u007F]*$",
+              "minLength": 1,
+              "maxLength": 128,
+              "description": "1 to 128 UTF-8 bytes."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "descriptor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "epoch",
+        "scope",
+        "channel",
+        "variant_id",
+        "license_type",
+        "entitlement_revision",
+        "target",
+        "not_before",
+        "offline_valid_until",
+        "fallback"
+      ],
+      "properties": {
+        "epoch": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "scope": {
+          "$ref": "#/$defs/descriptor-scope"
+        },
+        "channel": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "variant_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "license_type": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "entitlement_revision": {
+          "type": "string",
+          "pattern": "^[^\\u0000-\\u001F\\u007F]*$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "1 to 128 UTF-8 bytes."
+        },
+        "target": {
+          "$ref": "#/$defs/descriptor-target"
+        },
+        "not_before": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,10}|1[0-9]{11}|2[0-4][0-9]{10}|25[0-2][0-9]{9}|253[0-3][0-9]{8}|25340[0-1][0-9]{6}|253402[0-2][0-9]{5}|253402300[0-6][0-9]{2}|2534023007[0-8][0-9]{1}|25340230079[0-8]|253402300799)$",
+          "maxLength": 12,
+          "description": "Canonical decimal from 0 through 253402300799."
+        },
+        "offline_valid_until": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(?:0|[1-9][0-9]{0,10}|1[0-9]{11}|2[0-4][0-9]{10}|25[0-2][0-9]{9}|253[0-3][0-9]{8}|25340[0-1][0-9]{6}|253402[0-2][0-9]{5}|253402300[0-6][0-9]{2}|2534023007[0-8][0-9]{1}|25340230079[0-8]|253402300799)$",
+              "maxLength": 12,
+              "description": "Canonical decimal from 0 through 253402300799."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fallback": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "variant_id",
+            "license_type"
+          ],
+          "properties": {
+            "kind": {
+              "const": "base"
+            },
+            "variant_id": {
+              "const": "free"
+            },
+            "license_type": {
+              "const": "free"
+            }
+          }
+        }
+      }
+    },
+    "grant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "generation",
+        "delegation_sha256",
+        "target_id",
+        "installation_key_id",
+        "statement_sha256",
+        "descriptor"
+      ],
+      "properties": {
+        "generation": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "delegation_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "target_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "installation_key_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^p256-sha256:[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "statement_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "descriptor": {
+          "$ref": "#/$defs/descriptor"
+        }
+      }
+    },
+    "delivery-encryption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "algorithm",
+        "kdf",
+        "key_id",
+        "nonce",
+        "aad",
+        "delivery_nonce"
+      ],
+      "properties": {
+        "algorithm": {
+          "const": "AES-256-GCM"
+        },
+        "kdf": {
+          "const": "HMAC-SHA256"
+        },
+        "key_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{16}$"
+        },
+        "nonce": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{16}$"
+        },
+        "aad": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]+$",
+          "maxLength": 2048
+        },
+        "delivery_nonce": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{22}$"
+        }
+      }
+    },
+    "delivery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "download_url",
+        "wire",
+        "encryption"
+      ],
+      "properties": {
+        "download_url": {
+          "type": "string",
+          "pattern": "^[^\\u0000-\\u001F\\u007F]*$",
+          "minLength": 1,
+          "maxLength": 8192,
+          "description": "1 to 8192 UTF-8 bytes."
+        },
+        "wire": {
+          "$ref": "#/$defs/blob"
+        },
+        "encryption": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/delivery-encryption"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "online-selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "version",
+        "signer_key_id",
+        "issued_at",
+        "request",
+        "grant",
+        "grant_sha256",
+        "delivery"
+      ],
+      "properties": {
+        "schema": {
+          "const": "open-shorebird.online-selection"
+        },
+        "version": {
+          "const": 3
+        },
+        "signer_key_id": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "issued_at": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,10}|1[0-9]{11}|2[0-4][0-9]{10}|25[0-2][0-9]{9}|253[0-3][0-9]{8}|25340[0-1][0-9]{6}|253402[0-2][0-9]{5}|253402300[0-6][0-9]{2}|2534023007[0-8][0-9]{1}|25340230079[0-8]|253402300799)$",
+          "maxLength": 12,
+          "description": "Canonical decimal from 0 through 253402300799."
+        },
+        "request": {
+          "$ref": "#/$defs/q"
+        },
+        "grant": {
+          "$ref": "#/$defs/grant"
+        },
+        "grant_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "delivery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/delivery"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "check-request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "selection_protocol",
+        "request"
+      ],
+      "properties": {
+        "selection_protocol": {
+          "const": 3
+        },
+        "request": {
+          "$ref": "#/$defs/q"
+        }
+      }
+    },
+    "check-response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "trust",
+        "delegation",
+        "statement",
+        "selection"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "trust": {
+          "$ref": "#/$defs/release-trust"
+        },
+        "delegation": {
+          "$ref": "#/$defs/update-delegation-envelope"
+        },
+        "statement": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/patch-artifact-envelope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "selection": {
+          "$ref": "#/$defs/online-selection-envelope"
+        }
+      }
+    },
+    "authority-request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "app_id",
+        "release_version"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "app_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        },
+        "release_version": {
+          "type": "string",
+          "pattern": "^[^\\u0000-\\u001F\\u007F]*$",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "1 to 256 UTF-8 bytes."
+        }
+      }
+    },
+    "authority-response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "trust",
+        "delegation"
+      ],
+      "properties": {
+        "trust": {
+          "$ref": "#/$defs/release-trust"
+        },
+        "delegation": {
+          "$ref": "#/$defs/update-delegation-envelope"
+        }
+      }
+    },
+    "package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target_id",
+        "release_artifact_id",
+        "supplement_artifact_id",
+        "compiled_yaml"
+      ],
+      "properties": {
+        "target_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "release_artifact_id": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "supplement_artifact_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+              "maxLength": 19,
+              "description": "Canonical decimal from 1 through 9223372036854775807."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "compiled_yaml": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$",
+          "maxLength": 109228
+        }
+      }
+    },
+    "target-uploads": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "target_id",
+        "release_artifact_id",
+        "supplement_artifact_id"
+      ],
+      "properties": {
+        "target_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "release_artifact_id": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "supplement_artifact_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+              "maxLength": 19,
+              "description": "Canonical decimal from 1 through 9223372036854775807."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "authority-put": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "expected_generation",
+        "expected_delegation_sha256",
+        "trust",
+        "delegation",
+        "packages"
+      ],
+      "properties": {
+        "expected_generation": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 0 through 9223372036854775807."
+        },
+        "expected_delegation_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "trust": {
+          "$ref": "#/$defs/release-trust"
+        },
+        "delegation": {
+          "$ref": "#/$defs/update-delegation-envelope"
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/package"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        }
+      }
+    },
+    "authority-editor-response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "trust",
+        "delegation",
+        "targets"
+      ],
+      "properties": {
+        "trust": {
+          "$ref": "#/$defs/release-trust"
+        },
+        "delegation": {
+          "$ref": "#/$defs/update-delegation-envelope"
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/target-uploads"
+          },
+          "minItems": 1,
+          "maxItems": 32
+        }
+      }
+    },
+    "reserve-request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "expected_generation",
+        "expected_delegation_sha256",
+        "request_id"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "expected_generation": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "expected_delegation_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        }
+      }
+    },
+    "reserve-response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "generation",
+        "delegation_sha256",
+        "request_id",
+        "patch_id",
+        "patch_number"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "delegation_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "patch_id": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "patch_number": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,8}|1[0-9]{9}|20[0-9]{8}|21[0-3][0-9]{7}|214[0-6][0-9]{6}|2147[0-3][0-9]{5}|21474[0-7][0-9]{4}|214748[0-2][0-9]{3}|2147483[0-5][0-9]{2}|21474836[0-3][0-9]{1}|214748364[0-6]|2147483647)$",
+          "maxLength": 10,
+          "description": "Canonical decimal from 1 through 2147483647."
+        }
+      }
+    },
+    "artifact-create-request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "statement",
+        "expected_generation",
+        "expected_delegation_sha256",
+        "request_id"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "statement": {
+          "$ref": "#/$defs/patch-artifact-envelope"
+        },
+        "expected_generation": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "expected_delegation_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        }
+      }
+    },
+    "artifact-create-response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "generation",
+        "delegation_sha256",
+        "request_id",
+        "artifact_id",
+        "statement_sha256",
+        "upload_url"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "delegation_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "artifact_id": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "statement_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "upload_url": {
+          "type": "string",
+          "pattern": "^[^\\u0000-\\u001F\\u007F]*$",
+          "minLength": 1,
+          "maxLength": 8192,
+          "description": "1 to 8192 UTF-8 bytes."
+        }
+      }
+    },
+    "artifact-finalize-request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "expected_generation",
+        "expected_delegation_sha256",
+        "request_id"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "expected_generation": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "expected_delegation_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        }
+      }
+    },
+    "artifact-finalize-response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "generation",
+        "delegation_sha256",
+        "request_id",
+        "artifact_id",
+        "statement_sha256"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "delegation_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "artifact_id": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "statement_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "activation-request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "expected_generation",
+        "expected_delegation_sha256",
+        "request_id",
+        "platform",
+        "status",
+        "arches"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "expected_generation": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "expected_delegation_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "platform": {
+          "enum": [
+            "android",
+            "ios",
+            "linux",
+            "macos",
+            "windows"
+          ]
+        },
+        "status": {
+          "enum": [
+            "active",
+            "inactive"
+          ]
+        },
+        "arches": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "aarch64",
+              "arm",
+              "x86",
+              "x86_64"
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 4
+        }
+      }
+    },
+    "activation-response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "generation",
+        "delegation_sha256",
+        "request_id",
+        "platform",
+        "status",
+        "arches"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "delegation_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "platform": {
+          "enum": [
+            "android",
+            "ios",
+            "linux",
+            "macos",
+            "windows"
+          ]
+        },
+        "status": {
+          "enum": [
+            "active",
+            "inactive"
+          ]
+        },
+        "arches": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "aarch64",
+              "arm",
+              "x86",
+              "x86_64"
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 4
+        }
+      }
+    },
+    "patch-eligibility-request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "expected_generation",
+        "expected_delegation_sha256",
+        "request_id",
+        "action"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "expected_generation": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "expected_delegation_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "action": {
+          "enum": [
+            "promote",
+            "rollback",
+            "rollforward"
+          ]
+        }
+      }
+    },
+    "patch-eligibility-response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "generation",
+        "delegation_sha256",
+        "request_id",
+        "patch_id",
+        "action"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "delegation_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "patch_id": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "action": {
+          "enum": [
+            "promote",
+            "rollback",
+            "rollforward"
+          ]
+        }
+      }
+    },
+    "mapping-request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "expected_generation",
+        "expected_delegation_sha256",
+        "request_id",
+        "expected_mapping_revision",
+        "platform",
+        "arch",
+        "channel",
+        "license_type",
+        "target"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "expected_generation": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "expected_delegation_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "expected_mapping_revision": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 0 through 9223372036854775807."
+        },
+        "platform": {
+          "enum": [
+            "android",
+            "ios",
+            "linux",
+            "macos",
+            "windows"
+          ]
+        },
+        "arch": {
+          "enum": [
+            "aarch64",
+            "arm",
+            "x86",
+            "x86_64"
+          ]
+        },
+        "channel": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "license_type": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "target": {
+          "$ref": "#/$defs/descriptor-target"
+        }
+      }
+    },
+    "mapping-response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "generation",
+        "delegation_sha256",
+        "request_id",
+        "mapping_revision"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "delegation_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "mapping_revision": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        }
+      }
+    },
+    "assignment-request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "expected_generation",
+        "expected_delegation_sha256",
+        "request_id",
+        "expected_epoch",
+        "expected_grant_sha256",
+        "target_id",
+        "client_id_hash",
+        "channel",
+        "variant_id",
+        "entitlement_revision",
+        "not_before",
+        "offline_valid_until"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "expected_generation": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "expected_delegation_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "expected_epoch": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 0 through 9223372036854775807."
+        },
+        "expected_grant_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "client_id_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "channel": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "variant_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+        },
+        "entitlement_revision": {
+          "type": "string",
+          "pattern": "^[^\\u0000-\\u001F\\u007F]*$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "1 to 128 UTF-8 bytes."
+        },
+        "not_before": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,10}|1[0-9]{11}|2[0-4][0-9]{10}|25[0-2][0-9]{9}|253[0-3][0-9]{8}|25340[0-1][0-9]{6}|253402[0-2][0-9]{5}|253402300[0-6][0-9]{2}|2534023007[0-8][0-9]{1}|25340230079[0-8]|253402300799)$",
+          "maxLength": 12,
+          "description": "Canonical decimal from 0 through 253402300799."
+        },
+        "offline_valid_until": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(?:0|[1-9][0-9]{0,10}|1[0-9]{11}|2[0-4][0-9]{10}|25[0-2][0-9]{9}|253[0-3][0-9]{8}|25340[0-1][0-9]{6}|253402[0-2][0-9]{5}|253402300[0-6][0-9]{2}|2534023007[0-8][0-9]{1}|25340230079[0-8]|253402300799)$",
+              "maxLength": 12,
+              "description": "Canonical decimal from 0 through 253402300799."
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "assignment-response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "generation",
+        "delegation_sha256",
+        "request_id",
+        "grant",
+        "grant_sha256"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "delegation_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "grant": {
+          "$ref": "#/$defs/grant"
+        },
+        "grant_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "binding-request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "expected_generation",
+        "expected_delegation_sha256",
+        "request_id",
+        "target_id",
+        "subject_ref",
+        "entitlement_revision",
+        "public_key",
+        "expected_binding_revision"
+      ],
+      "properties": {
+        "expected_generation": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "expected_delegation_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "target_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "subject_ref": {
+          "type": "string",
+          "pattern": "^[^\\u0000-\\u001F\\u007F]*$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "1 to 128 UTF-8 bytes."
+        },
+        "entitlement_revision": {
+          "type": "string",
+          "pattern": "^[^\\u0000-\\u001F\\u007F]*$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "1 to 128 UTF-8 bytes."
+        },
+        "public_key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+/]{86}[A-Za-z0-9+/]=$"
+        },
+        "expected_binding_revision": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 0 through 9223372036854775807."
+        }
+      }
+    },
+    "binding-response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "generation",
+        "delegation_sha256",
+        "request_id",
+        "binding_revision",
+        "installation_key_id"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "delegation_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+        },
+        "binding_revision": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "installation_key_id": {
+          "type": "string",
+          "pattern": "^p256-sha256:[0-9a-f]{64}$"
+        }
+      }
+    },
+    "challenge-request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "action",
+        "app_id",
+        "release_version",
+        "target_id",
+        "client_id_hash",
+        "installation_key_id",
+        "generation",
+        "epoch",
+        "grant_sha256",
+        "requested_key_id"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "action": {
+          "enum": [
+            "enroll",
+            "native-key",
+            "interpreter-key"
+          ]
+        },
+        "app_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        },
+        "release_version": {
+          "type": "string",
+          "pattern": "^[^\\u0000-\\u001F\\u007F]*$",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "1 to 256 UTF-8 bytes."
+        },
+        "target_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "client_id_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "installation_key_id": {
+          "type": "string",
+          "pattern": "^p256-sha256:[0-9a-f]{64}$"
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "epoch": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 0 through 9223372036854775807."
+        },
+        "grant_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requested_key_id": {
+          "type": "string",
+          "pattern": "^[^\\u0000-\\u001F\\u007F]*$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "1 to 128 UTF-8 bytes."
+        }
+      }
+    },
+    "challenge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "app_id",
+        "release_version",
+        "target_id",
+        "client_id_hash",
+        "installation_key_id",
+        "generation",
+        "epoch",
+        "grant_sha256",
+        "requested_key_id",
+        "audience",
+        "binding_revision",
+        "nonce",
+        "expires_at"
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "enroll",
+            "native-key",
+            "interpreter-key"
+          ]
+        },
+        "app_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+        },
+        "release_version": {
+          "type": "string",
+          "pattern": "^[^\\u0000-\\u001F\\u007F]*$",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "1 to 256 UTF-8 bytes."
+        },
+        "target_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "client_id_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "installation_key_id": {
+          "type": "string",
+          "pattern": "^p256-sha256:[0-9a-f]{64}$"
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "epoch": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 0 through 9223372036854775807."
+        },
+        "grant_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requested_key_id": {
+          "type": "string",
+          "pattern": "^[^\\u0000-\\u001F\\u007F]*$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "1 to 128 UTF-8 bytes."
+        },
+        "audience": {
+          "type": "string",
+          "pattern": "^[^\\u0000-\\u001F\\u007F]*$",
+          "minLength": 1,
+          "maxLength": 8192,
+          "description": "1 to 8192 UTF-8 bytes."
+        },
+        "binding_revision": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "nonce": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+/]{43}=$"
+        },
+        "expires_at": {
+          "type": "string",
+          "pattern": "^(?:0|[1-9][0-9]{0,10}|1[0-9]{11}|2[0-4][0-9]{10}|25[0-2][0-9]{9}|253[0-3][0-9]{8}|25340[0-1][0-9]{6}|253402[0-2][0-9]{5}|253402300[0-6][0-9]{2}|2534023007[0-8][0-9]{1}|25340230079[0-8]|253402300799)$",
+          "maxLength": 12,
+          "description": "Canonical decimal from 0 through 253402300799."
+        }
+      }
+    },
+    "challenge-response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "challenge"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "challenge": {
+          "$ref": "#/$defs/challenge"
+        }
+      }
+    },
+    "redemption-request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "challenge",
+        "proof"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "challenge": {
+          "$ref": "#/$defs/challenge"
+        },
+        "proof": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+/]{86}==$"
+        }
+      }
+    },
+    "enrollment-response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "binding_revision",
+        "installation_key_id"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "binding_revision": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "installation_key_id": {
+          "type": "string",
+          "pattern": "^p256-sha256:[0-9a-f]{64}$"
+        }
+      }
+    },
+    "key-response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "installation_key_id",
+        "generation",
+        "epoch",
+        "grant_sha256",
+        "statement_sha256",
+        "requested_key_id",
+        "key"
+      ],
+      "properties": {
+        "version": {
+          "const": 3
+        },
+        "installation_key_id": {
+          "type": "string",
+          "pattern": "^p256-sha256:[0-9a-f]{64}$"
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "epoch": {
+          "type": "string",
+          "pattern": "^(?:[1-9][0-9]{0,17}|[1-8][0-9]{18}|9[0-1][0-9]{17}|92[0-1][0-9]{16}|922[0-2][0-9]{15}|9223[0-2][0-9]{14}|92233[0-6][0-9]{13}|922337[0-1][0-9]{12}|92233720[0-2][0-9]{10}|922337203[0-5][0-9]{9}|9223372036[0-7][0-9]{8}|92233720368[0-4][0-9]{7}|922337203685[0-3][0-9]{6}|9223372036854[0-6][0-9]{5}|92233720368547[0-6][0-9]{4}|922337203685477[0-4][0-9]{3}|9223372036854775[0-7][0-9]{2}|922337203685477580[0-6]|9223372036854775807)$",
+          "maxLength": 19,
+          "description": "Canonical decimal from 1 through 9223372036854775807."
+        },
+        "grant_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "statement_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "requested_key_id": {
+          "type": "string",
+          "pattern": "^[^\\u0000-\\u001F\\u007F]*$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "1 to 128 UTF-8 bytes."
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+/]{43}=$"
+        }
+      }
+    }
+  }
+}
