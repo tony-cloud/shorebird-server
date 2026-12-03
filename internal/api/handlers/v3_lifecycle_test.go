@@ -115,7 +115,7 @@ type serviceFixture struct {
 	fault                                                       *authorityFaultStore
 	path, appPath, base, tid, client, public, kid               string
 	release, target, trust, delegation, packageBody, cas, prior obj
-	root, artifact, online                                      testSigner
+	root, build, artifact, online                               testSigner
 	install                                                     *ecdsa.PrivateKey
 	native                                                      bool
 	providerStarted, providerRelease                            chan struct{}
@@ -185,6 +185,43 @@ func (f *serviceFixture) parallel(t *testing.T, method, path, token string, b ob
 	wg.Wait()
 	return codes, out
 }
+
+func (f *serviceFixture) compiledPackage(t *testing.T, release obj, primary, supplement []byte) (obj, []byte) {
+	t.Helper()
+	platform, arch, runtime := "linux", "x86_64", "native-aot"
+	extra := "deployment_trust: linux-protected-deployment\n"
+	if f.native {
+		root := get(os.ReadFile("../../../testdata/first-party-tls/certificates/update-ca.der"))
+		extra += "security_development_exceptions: false\nupdate_service_ca_der: " + base64.StdEncoding.EncodeToString(root) + "\n"
+	} else {
+		platform, arch, runtime = "ios", "aarch64", "interpreter-body"
+		extra = "deployment_trust: ios-signed-distribution\naot_patch_runtime_mode: dart-bytecode-interpreter\naot_patch_base_snapshot_hash: " + v3.Hash([]byte("base")) + "\n"
+	}
+	prefix := []byte(fmt.Sprintf("app_id: %s\naot_patch_app_build_id: %s\nbase_url: %s\nsecurity_profile: hardened\nsecurity_contract_version: 2\ntoolchain_id: %s\nselection_protocol: 3\npatch_verification: strict\npatch_response_verification: required\n", f.app.ID, release["release_version"], f.base, release["toolchain_id"]) + extra)
+	buildDelegations := get(base64.StdEncoding.DecodeString(val(f.trust["delegations"].(obj), "payload")))
+	manifest := obj{"schema": "open-shorebird.build-manifest", "contract_version": 2, "security_profile": "hardened", "toolchain_id": release["toolchain_id"], "development_exceptions": false, "signer_key_id": f.build.id, "delegations_sha256": v3.Hash(buildDelegations), "config_sha256": v3.Hash(prefix), "modules": []any{obj{"platform": platform, "arch": arch, "measurement": "sha256:" + v3.Hash([]byte("module"))}}, "package_identity": obj{"android_signing_cert_sha256": []any{}, "apple_team_ids": []any{}}}
+	mr := v3.Canonical(manifest)
+	sig := ed25519.Sign(f.build.priv, []byte("open-shorebird.build-manifest-signature.v2:"+v3.Hash(mr)))
+	b64 := base64.RawURLEncoding.EncodeToString
+	yaml := append(prefix, []byte("shorebird_build_manifest: v2."+b64(mr)+"."+b64(sig)+"."+b64(v3.Canonical(f.trust))+"\n")...)
+	target := obj{"platform": platform, "arch": arch, "runtime_profile": runtime, "base_artifact_hash": v3.Hash([]byte("base")), "host_abi_hash": nil, "manifest_sha256": v3.Hash(mr), "primary": bytesBlob(primary), "supplement": nil}
+	if supplement != nil {
+		target["supplement"] = bytesBlob(supplement)
+	}
+	return target, yaml
+}
+
+func (f *serviceFixture) uploadReleaseArtifact(t *testing.T, path, platform, arch string, content []byte) obj {
+	t.Helper()
+	status, raw := f.multipart(t, path+"/artifacts", f.owner, map[string]string{"arch": arch, "platform": platform, "hash": v3.Hash(content), "size": strconv.Itoa(len(content)), "filename": "package.zip"})
+	if status != 201 {
+		t.Fatalf("release artifact status %d", status)
+	}
+	pkg := readObj(string(raw))
+	f.upload(t, val(pkg, "url"), content, 200)
+	return pkg
+}
+
 func newServiceFixture(t *testing.T, api *apiFixture, native bool) *serviceFixture {
 	t.Helper()
 	f := &serviceFixture{apiFixture: api, root: newSigner(t), online: newSigner(t), artifact: newSigner(t), client: v3.Hash([]byte("persistent-test-install")), native: native, slow: make(chan bool, 1), providerStarted: make(chan struct{}), providerRelease: make(chan struct{})}
@@ -215,12 +252,13 @@ func newServiceFixture(t *testing.T, api *apiFixture, native bool) *serviceFixtu
 	if e != nil {
 		t.Fatal(e)
 	}
-	build := newSigner(t)
+	f.objects = objects
+	f.build = newSigner(t)
 	now := time.Now().UTC()
 	start := now.Add(-time.Hour).Format("2006-01-02T15:04:05Z")
 	end := now.Add(time.Hour).Format("2006-01-02T15:04:05Z")
 	pin := obj{"schema": "open-shorebird.release-root", "contract_version": 2, "version": 1, "threshold": 1, "keys": []any{f.root.entry()}, "expires_at": end}
-	bk := build.entry()
+	bk := f.build.entry()
 	bk["not_before"] = start
 	bk["not_after"] = end
 	delegates := obj{"schema": "open-shorebird.release-delegations", "contract_version": 2, "version": 1, "root_version": 1, "issued_at": start, "expires_at": end, "roles": obj{"build-manifest": []any{bk}, "artifact-catalog": []any{}}, "revoked_key_ids": []any{}}
@@ -244,29 +282,14 @@ func newServiceFixture(t *testing.T, api *apiFixture, native bool) *serviceFixtu
 	created := f.call(t, "POST", f.appPath+"/releases", f.owner, obj{"version": "v3", "flutter_revision": "test", "selection_protocol": 3}, 201)
 	rid := fmt.Sprint(created["release"].(obj)["id"])
 	f.path = f.appPath + "/releases/" + rid
-	platform, arch, runtime := "linux", "x86_64", "native-aot"
-	extra := "deployment_trust: linux-protected-deployment\n"
-	if !native {
-		platform, arch, runtime = "ios", "aarch64", "interpreter-body"
-		extra = "deployment_trust: ios-signed-distribution\naot_patch_runtime_mode: dart-bytecode-interpreter\naot_patch_base_snapshot_hash: " + v3.Hash([]byte("base")) + "\n"
-	}
-	if native {
-		root := get(os.ReadFile("../../../testdata/first-party-tls/certificates/update-ca.der"))
-		extra += "security_development_exceptions: false\nupdate_service_ca_der: " + base64.StdEncoding.EncodeToString(root) + "\n"
-	}
-	prefix := []byte(fmt.Sprintf("app_id: %s\naot_patch_app_build_id: v3\nbase_url: %s\nsecurity_profile: hardened\nsecurity_contract_version: 2\ntoolchain_id: %s\nselection_protocol: 3\npatch_verification: strict\npatch_response_verification: required\n", f.app.ID, f.base, f.release["toolchain_id"]) + extra)
-	manifest := obj{"schema": "open-shorebird.build-manifest", "contract_version": 2, "security_profile": "hardened", "toolchain_id": f.release["toolchain_id"], "development_exceptions": false, "signer_key_id": build.id, "delegations_sha256": v3.Hash(v3.Canonical(delegates)), "config_sha256": v3.Hash(prefix), "modules": []any{obj{"platform": platform, "arch": arch, "measurement": "sha256:" + v3.Hash([]byte("module"))}}, "package_identity": obj{"android_signing_cert_sha256": []any{}, "apple_team_ids": []any{}}}
-	mr := v3.Canonical(manifest)
-	sig := ed25519.Sign(build.priv, []byte("open-shorebird.build-manifest-signature.v2:"+v3.Hash(mr)))
-	b64 := base64.RawURLEncoding.EncodeToString
-	yaml := append(prefix, []byte("shorebird_build_manifest: v2."+b64(mr)+"."+b64(sig)+"."+b64(v3.Canonical(f.trust))+"\n")...)
 	primary := []byte("opaque host archive independently approved by operator")
-	f.target = obj{"platform": platform, "arch": arch, "runtime_profile": runtime, "base_artifact_hash": v3.Hash([]byte("base")), "host_abi_hash": nil, "manifest_sha256": v3.Hash(mr), "primary": bytesBlob(primary), "supplement": nil}
 	supplement := []byte("approved supplement archive")
-	f.target["supplement"] = bytesBlob(supplement)
+	var yaml []byte
+	f.target, yaml = f.compiledPackage(t, f.release, primary, supplement)
+	platform, arch := val(f.target, "platform"), val(f.target, "arch")
 	f.tid = v3.TargetID(f.release, f.target)
 	roles := obj{}
-	history := []obj{{"role": "root", "key_id": f.root.id}, {"role": "build-manifest", "key_id": build.id}}
+	history := []obj{{"role": "root", "key_id": f.root.id}, {"role": "build-manifest", "key_id": f.build.id}}
 	for role, k := range map[string]testSigner{"patch-artifact": f.artifact, "online-selection": f.online} {
 		x := k.entry()
 		x["not_before"] = dec(now.Unix() - 3600)
@@ -276,12 +299,7 @@ func newServiceFixture(t *testing.T, api *apiFixture, native bool) *serviceFixtu
 	}
 	sort.Slice(history, func(i, j int) bool { return val(history[i], "key_id") < val(history[j], "key_id") })
 	f.delegation = obj{"schema": "open-shorebird.update-delegation", "version": 3, "release": f.release, "generation": "1", "root_version": "1", "root_sha256": v3.Hash(v3.Canonical(pin)), "build_delegations_version": "1", "build_delegations_sha256": v3.Hash(v3.Canonical(delegates)), "issued_at": dec(now.Unix() - 120), "expires_at": dec(now.Unix() + 3600), "targets": []any{f.target}, "roles": roles, "role_history": history, "revoked_key_ids": []any{}}
-	status, raw := f.multipart(t, f.path+"/artifacts", f.owner, map[string]string{"arch": arch, "platform": platform, "hash": v3.Hash(primary), "size": strconv.Itoa(len(primary)), "filename": "package.zip"})
-	if status != 201 {
-		t.Fatalf("release artifact %d", status)
-	}
-	pkg := readObj(string(raw))
-	f.upload(t, val(pkg, "url"), primary, 200)
+	pkg := f.uploadReleaseArtifact(t, f.path, platform, arch, primary)
 	listCount := func(token string, want int) {
 		t.Helper()
 		list := f.call(t, "GET", f.path+"/artifacts", token, nil, 200)["artifacts"].([]any)
@@ -296,12 +314,7 @@ func newServiceFixture(t *testing.T, api *apiFixture, native bool) *serviceFixtu
 			t.Fatalf("staged platform %s status %d", platform, status)
 		}
 	}
-	status, raw = f.multipart(t, f.path+"/artifacts", f.owner, map[string]string{"arch": "supplement", "platform": platform, "hash": v3.Hash(supplement), "size": strconv.Itoa(len(supplement)), "filename": "supplement.zip"})
-	if status != 201 {
-		t.Fatalf("supplement status %d", status)
-	}
-	sup := readObj(string(raw))
-	f.upload(t, val(sup, "url"), supplement, 200)
+	sup := f.uploadReleaseArtifact(t, f.path, platform, "supplement", supplement)
 	addStaging(platform, "unassociated")
 	listCount(f.owner, 3)
 	listCount(f.reader, 0)
@@ -554,6 +567,137 @@ func (f *serviceFixture) rotate(t *testing.T) {
 	f.delegation = next
 	f.cas = obj{"expected_generation": next["generation"], "expected_delegation_sha256": v3.Hash(v3.Canonical(next))}
 }
+
+func (f *serviceFixture) artifactUploadRetry(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	rid := get(f.db.GetReleaseByAppIDAndVersion(ctx, f.app.ID, "v3")).ID
+	transport := []byte("publisher transport after interrupted upload")
+	artifact := []byte("test reconstructed image")
+	register := func() (obj, string, obj, obj) {
+		patch := f.call(t, "POST", f.path+"/patches", f.owner, f.mut(obj{}), 200)
+		path := f.appPath + "/patches/" + val(patch, "patch_id") + "/artifacts"
+		statement := clone(f.target)
+		for _, field := range []string{"primary", "supplement", "manifest_sha256"} {
+			delete(statement, field)
+		}
+		for field, value := range (obj{
+			"schema": "open-shorebird.patch-artifact", "version": 3, "release": f.release,
+			"target_id": f.tid, "patch_number": patch["patch_number"], "variant_id": "pro", "license_type": "paid",
+			"issued_at": dec(time.Now().Unix()), "signer_key_id": f.artifact.id,
+			"format": "native-aot-image-v1", "encryption": "transport-aes-256-gcm", "artifact_key_id": nil,
+			"artifact": bytesBlob(artifact), "transport": bytesBlob(transport), "offline_expires_at": nil,
+		}) {
+			statement[field] = value
+		}
+		create := f.mut(obj{"statement": f.artifact.env("patch-artifact", statement)})
+		return patch, path, create, f.call(t, "POST", path, f.owner, create, 200)
+	}
+	deadline := time.Now().Add(-time.Minute).Unix()
+	const receiptQuery = `SELECT receipt FROM v3_receipts WHERE release_id=$1 AND route=$2 AND request_id=$3`
+	expire := func(path string, create obj) obj {
+		var expired obj
+		err := f.db.AuthorityTransaction(ctx, rid, func(tx *db.AuthorityTx) error {
+			var raw string
+			if err := tx.Row(receiptQuery, rid, "POST "+path, create["request_id"]).Scan(&raw); err != nil {
+				return err
+			}
+			expired = readObj(raw)
+			expired["upload_expires"] = dec(deadline)
+			return tx.Exec(`UPDATE v3_receipts SET receipt=$4 WHERE release_id=$1 AND route=$2 AND request_id=$3`, rid, "POST "+path, create["request_id"], data(expired))
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return expired
+	}
+	base := f.check(t, 200)["grant"]
+	patch, path, create, original := register()
+	if replay := f.call(t, "POST", path, f.owner, create, 200); !same(replay, original) {
+		t.Fatal("unexpired replay changed the receipt")
+	}
+	f.upload(t, val(original, "upload_url"), transport[:len(transport)/2], 400)
+	patchPath := f.path + "/patches/" + val(patch, "patch_id")
+	f.call(t, "POST", patchPath+"/rollback", f.owner, f.mut(obj{"action": "rollback"}), 200)
+	rollforward := f.mut(obj{"action": "rollforward"})
+	if rejection := f.call(t, "POST", patchPath+"/rollforward", f.owner, rollforward, 409); rejection["code"] != "artifact_pending" {
+		t.Fatal("rollforward accepted an incomplete artifact")
+	}
+	expired := expire(path, create)
+	stage := val(expired, "staging_key")
+	storedGrant := f.objects.(storage.StagingGrant)
+	oldURL := get(storedGrant.StagingURL(stage, deadline, int64(len(transport))))
+	f.upload(t, oldURL, transport, 403)
+	f.call(t, "POST", path, f.reader, create, 403)
+	conflict := clone(create)
+	conflict["expected_generation"] = "2"
+	if rejection := f.call(t, "POST", path, f.owner, conflict, 409); rejection["code"] != "selection_conflict" {
+		t.Fatal("changed body reused the request ID")
+	}
+	setStage := func(key string) {
+		t.Helper()
+		if err := f.db.AuthorityTransaction(ctx, rid, func(tx *db.AuthorityTx) error {
+			return tx.Exec(`UPDATE patch_artifacts SET storage_key=$1 WHERE id=$2`, key, num(original["artifact_id"]))
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setStage("staging-v3/patches/" + uuid.NewString())
+	if rejection := f.call(t, "POST", path, f.owner, create, 409); rejection["code"] != "artifact_unapproved" {
+		t.Fatal("replay accepted replaced staging state")
+	}
+	setStage(stage)
+	renewed := f.call(t, "POST", path, f.owner, create, 200)
+	newURL := val(renewed, "upload_url")
+	oldGrant, newGrant := get(url.Parse(oldURL)), get(url.Parse(newURL))
+	newDeadline := num(newGrant.Query().Get("expires"))
+	now := time.Now()
+	if newGrant.Path != oldGrant.Path || newGrant.Query().Get("size") != oldGrant.Query().Get("size") || newDeadline <= now.Unix() || newDeadline > now.Add(30*time.Minute).Unix() {
+		t.Fatal("renewed grant changed the staging identity, size, or lifetime bound")
+	}
+	renewed["upload_url"] = original["upload_url"]
+	if !same(renewed, original) {
+		t.Fatal("renewal changed the registration receipt fields")
+	}
+	var raw string
+	var receipts, statements, artifacts int
+	if err := f.db.AuthorityTransaction(ctx, rid, func(tx *db.AuthorityTx) error {
+		if err := tx.Row(receiptQuery, rid, "POST "+path, create["request_id"]).Scan(&raw); err != nil {
+			return err
+		}
+		return tx.Row(`SELECT (SELECT COUNT(*) FROM v3_receipts WHERE release_id=$1 AND route=$2), (SELECT COUNT(*) FROM v3_statements WHERE release_id=$1), (SELECT COUNT(*) FROM patch_artifacts JOIN patches ON patches.id=patch_id WHERE release_id=$1)`, rid, "POST "+path).Scan(&receipts, &statements, &artifacts)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if raw != data(expired) || receipts != 1 || statements != 1 || artifacts != 1 {
+		t.Fatal("renewal mutated the persisted registration or receipt")
+	}
+	f.upload(t, newURL, transport, 200)
+	f.call(t, "POST", path+"/"+val(original, "artifact_id")+"/finalize", f.owner, f.mut(obj{}), 200)
+	target := obj{"kind": "patch", "patch_number": patch["patch_number"], "encryption": "transport-aes-256-gcm", "artifact_key_id": nil, "artifact_hash": v3.Hash(artifact)}
+	mapping := f.mut(obj{"platform": f.target["platform"], "arch": f.target["arch"], "channel": "stable", "license_type": "paid", "expected_mapping_revision": "0", "target": target})
+	if rejection := f.call(t, "PUT", f.path+"/variants/pro", f.owner, mapping, 409); rejection["code"] != "artifact_unapproved" {
+		t.Fatal("finalization made the rolled-back artifact eligible for mapping")
+	}
+	if rejection := f.call(t, "POST", path, f.owner, create, 409); rejection["code"] != "artifact_unapproved" {
+		t.Fatal("finalized artifact received a renewed upload grant")
+	}
+	f.call(t, "POST", path, f.owner, f.mut(obj{"statement": create["statement"]}), 409)
+	f.call(t, "POST", patchPath+"/rollforward", f.owner, rollforward, 200)
+	f.call(t, "PUT", f.path+"/variants/pro", f.owner, mapping, 200)
+	selection := f.check(t, 200)
+	if selection["delivery"] != nil || !same(selection["grant"], base) {
+		t.Fatal("upload recovery, rollforward, or mapping changed the existing BASE grant")
+	}
+
+	_, path, create, _ = register()
+	expire(path, create)
+	f.rotate(t)
+	if rejection := f.call(t, "POST", path, f.owner, create, 409); rejection["code"] != "authority_conflict" {
+		t.Fatal("pending artifact received a renewed grant under stale authority")
+	}
+}
+
 func (f *serviceFixture) lifecycle(t *testing.T) {
 	t.Helper()
 	orig := f.check(t, 200)["grant"].(obj)
@@ -716,6 +860,8 @@ func (f *serviceFixture) lifecycle(t *testing.T) {
 
 }
 func TestV3ServiceSQLite(t *testing.T) {
+	t.Run("release_admission", func(t *testing.T) { newServiceFixture(t, newAPIFixture(t), true).releaseAdmission(t) })
+	t.Run("upload_retry", func(t *testing.T) { newServiceFixture(t, newAPIFixture(t), true).artifactUploadRetry(t) })
 	for _, native := range []bool{true, false} {
 		t.Run(map[bool]string{true: "native", false: "interpreter"}[native], func(t *testing.T) { newServiceFixture(t, newAPIFixture(t), native).lifecycle(t) })
 	}
@@ -728,8 +874,8 @@ func TestV3ServicePostgres(t *testing.T) {
 		}
 		t.Skip("set SHOREBIRD_TEST_POSTGRES_DSN to a disposable database")
 	}
-	for _, native := range []bool{true, false} {
-		t.Run(map[bool]string{true: "native", false: "interpreter"}[native], func(t *testing.T) {
+	for _, run := range []string{"release_admission", "upload_retry", "native", "interpreter"} {
+		t.Run(run, func(t *testing.T) {
 			ctx := context.Background()
 			conn := get(pgx.Connect(ctx, dsn))
 			defer conn.Close(ctx)
@@ -747,7 +893,15 @@ func TestV3ServicePostgres(t *testing.T) {
 			if _, e := store.Migrate(ctx); e != nil {
 				t.Fatal(e)
 			}
-			newServiceFixture(t, newAPIFixtureForStore(t, store, ""), native).lifecycle(t)
+			f := newServiceFixture(t, newAPIFixtureForStore(t, store, ""), run != "interpreter")
+			switch run {
+			case "release_admission":
+				f.releaseAdmission(t)
+			case "upload_retry":
+				f.artifactUploadRetry(t)
+			default:
+				f.lifecycle(t)
+			}
 		})
 	}
 }

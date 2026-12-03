@@ -84,6 +84,8 @@ func v3Error(w http.ResponseWriter, err error) {
 	if errors.As(err, &e) {
 		code = e.Error()
 		switch e {
+		case "not_found":
+			status = http.StatusNotFound
 		case "too_large":
 			status = 413
 		case "malformed":
@@ -135,14 +137,18 @@ func (o *operation) opts(now int64, live bool) v3.VerifyOptions {
 	return v3.VerifyOptions{Pin: get(base64.StdEncoding.DecodeString(o.app.Root)), Floor: o.app.Minimum, Now: now, Live: live}
 }
 func (o *operation) head(tx *db.AuthorityTx, live bool) (obj, *v3.Authority) {
-	var raw string
-	e := tx.Row(`SELECT document FROM v3_authorities WHERE release_id=$1 ORDER BY generation DESC LIMIT 1`, o.release.ID).Scan(&raw)
+	var generation int64
+	var digest, raw string
+	e := tx.Row(`SELECT generation,digest,document FROM v3_authorities WHERE release_id=$1 ORDER BY generation DESC LIMIT 1`, o.release.ID).Scan(&generation, &digest, &raw)
 	if db.NoRow(e) {
 		return nil, nil
 	}
 	stop(e)
-	d := readObj(raw)
+	d := get(v3.Parse("authority-response", []byte(raw), v3.Control))
 	a := get(v3.VerifyAuthority(d["delegation"].(obj), d["trust"].(obj), o.opts(time.Now().Unix(), live)))
+	need(a.Digest == digest && a.Payload["generation"] == dec(generation), "trust_unverified")
+	release := a.Payload["release"].(obj)
+	need(release["app_id"] == o.release.AppID.String() && release["release_version"] == o.release.Version, "scope_mismatch")
 	return d, a
 }
 func (o *operation) authority(tx *db.AuthorityTx, live bool) (obj, *v3.Authority) {
@@ -291,7 +297,11 @@ func (o *operation) editorReply(tx *db.AuthorityTx, d obj, a *v3.Authority) obj 
 }
 func (o *operation) editorAuthority() obj {
 	var result obj
-	o.tx(func(tx *db.AuthorityTx) { d, a := o.authority(tx, true); result = o.editorReply(tx, d, a) })
+	o.tx(func(tx *db.AuthorityTx) {
+		d, a := o.head(tx, false)
+		need(a != nil, "not_found")
+		result = o.editorReply(tx, d, a)
+	})
 	return result
 }
 

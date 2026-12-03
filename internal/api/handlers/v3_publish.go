@@ -86,8 +86,45 @@ func (o *operation) prepare(tx *db.AuthorityTx) admission {
 	}
 	st.authority = get(v3.VerifyAuthority(env, trust, options))
 	st.retry = get(v3.Registration(st.authority, r, prev, verified, draft, assoc)) == "retry"
+	for _, proof := range st.proofs {
+		need(!st.authority.Revoked[val(proof, "build_signer")], "signer_revoked")
+	}
 	return st
 }
+
+func reserveAuthoritySigners(tx *db.AuthorityTx, a *v3.Authority) {
+	owner := v3.Hash(v3.Canonical(a.Payload["release"]))
+	activeKeys := map[string]bool{}
+	for _, role := range a.Payload["roles"].(obj) {
+		for _, key := range elems(role) {
+			activeKeys[val(key, "key_id")] = true
+		}
+	}
+	keys := make([]string, 0, len(a.History))
+	for key := range a.History {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		releaseIdentity := ""
+		if activeKeys[key] {
+			releaseIdentity = owner
+		}
+		// An empty owner reserves the role and leaves any existing release assignment intact.
+		var reserved string
+		err := tx.Row(`INSERT INTO v3_signer_reservations(key_id,role,release_identity) VALUES($1,$2,$3)
+			ON CONFLICT(key_id) DO UPDATE SET release_identity=CASE
+				WHEN v3_signer_reservations.release_identity='' THEN excluded.release_identity
+				ELSE v3_signer_reservations.release_identity END
+			WHERE v3_signer_reservations.role=excluded.role AND
+				(excluded.release_identity='' OR v3_signer_reservations.release_identity='' OR
+				 v3_signer_reservations.release_identity=excluded.release_identity)
+			RETURNING key_id`, key, a.History[key], releaseIdentity).Scan(&reserved)
+		need(!db.NoRow(err), "signer_role")
+		stop(err)
+	}
+}
+
 func (o *operation) promoteBlob(b v3Blob) {
 	need(storage.PromoteImmutable(o.r.Context(), o.svc.storage, b.source, b.final, b.size, b.digest) == nil, "artifact_unapproved")
 }
@@ -112,24 +149,7 @@ func (o *operation) putAuthority() obj {
 		a := next.authority
 		if !next.retry {
 			need(slices.Equal(initial.blobs, next.blobs), "authority_conflict")
-			keys := make([]string, 0, len(a.History))
-			for k := range a.History {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			for _, k := range keys {
-				role := a.History[k]
-				owner := ""
-				if role == "patch-artifact" || role == "online-selection" {
-					owner = v3.Hash(v3.Canonical(a.Payload["release"]))
-				}
-				var actual string
-				e := tx.Row(`INSERT INTO v3_signer_reservations(key_id,role,release_identity) VALUES($1,$2,$3) ON CONFLICT(key_id) DO UPDATE SET role=excluded.role WHERE v3_signer_reservations.role=excluded.role AND v3_signer_reservations.release_identity=excluded.release_identity RETURNING role`, k, role, owner).Scan(&actual)
-				if db.NoRow(e) {
-					stop(v3.Error("signer_role"))
-				}
-				stop(e)
-			}
+			reserveAuthoritySigners(tx, a)
 			for id, p := range next.proofs {
 				t := a.Targets[id]
 				stop(tx.Exec(`INSERT INTO v3_targets(release_id,target_id,platform,arch,document) VALUES($1,$2,$3,$4,$5)`, o.release.ID, id, t["platform"], t["arch"], data(p)))
@@ -168,34 +188,63 @@ func (o *operation) statement(tx *db.AuthorityTx, a *v3.Authority, env obj, regi
 func (o *operation) patchID() int64 {
 	return get(strconv.ParseInt(chi.URLParam(o.r, "patchId"), 10, 64))
 }
+
+const patchStagingLifetime = 30 * time.Minute
+
+func (o *operation) findPendingArtifact(tx *db.AuthorityTx, a *v3.Authority) (int64, *v3.Signed, obj) {
+	s := o.statement(tx, a, o.body["statement"].(obj), true)
+	p := s.Payload
+	pid := o.patchID()
+	var n int64
+	e := tx.Row(`SELECT number FROM patches JOIN v3_patch_status ON patch_id=id WHERE id=$1 AND patches.release_id=$2`, pid, o.release.ID).Scan(&n)
+	need(!db.NoRow(e), "scope_mismatch")
+	stop(e)
+	need(dec(n) == p["patch_number"], "scope_mismatch")
+	var id, size int64
+	var digest, key string
+	var verified bool
+	e = tx.Row(`SELECT s.artifact_id,s.digest,pa.storage_key,pa.size,s.verified FROM v3_statements s JOIN patch_artifacts pa ON pa.id=s.artifact_id AND pa.patch_id=s.patch_id WHERE s.release_id=$1 AND s.patch_id=$2 AND s.target_id=$3`, o.release.ID, pid, p["target_id"]).Scan(&id, &digest, &key, &size, &verified)
+	if db.NoRow(e) {
+		return pid, s, nil
+	}
+	stop(e)
+	need(!verified && digest == s.Digest && dec(size) == p["transport"].(obj)["size"], "artifact_unapproved")
+	return pid, s, obj{"artifact_id": dec(id), "statement_sha256": digest, "staging_key": key, "staging_size": dec(size)}
+}
+
 func (o *operation) createArtifact() obj {
 	rec := o.mutation(func(tx *db.AuthorityTx, a *v3.Authority) obj {
-		env := o.body["statement"].(obj)
-		s := o.statement(tx, a, env, true)
-		p := s.Payload
-		pid := o.patchID()
-		var n int64
-		stop(tx.Row(`SELECT number FROM patches JOIN v3_patch_status ON patch_id=id WHERE id=$1 AND patches.release_id=$2`, pid, o.release.ID).Scan(&n))
-		need(dec(n) == p["patch_number"], "scope_mismatch")
-		var existing int64
-		var digest, stage string
-		e := tx.Row(`SELECT s.artifact_id,s.digest,pa.storage_key FROM v3_statements s JOIN patch_artifacts pa ON pa.id=s.artifact_id WHERE s.release_id=$1 AND s.patch_id=$2 AND s.target_id=$3`, o.release.ID, pid, p["target_id"]).Scan(&existing, &digest, &stage)
-		if !db.NoRow(e) {
-			stop(e)
-			need(digest == s.Digest, "artifact_unapproved")
-			return obj{"artifact_id": dec(existing), "statement_sha256": s.Digest, "staging_key": stage, "staging_size": p["transport"].(obj)["size"], "upload_expires": dec(time.Now().Add(30 * time.Minute).Unix())}
+		pid, s, existing := o.findPendingArtifact(tx, a)
+		if existing != nil {
+			existing["upload_expires"] = dec(time.Now().Add(patchStagingLifetime).Unix())
+			return existing
 		}
-		stage = "staging-v3/patches/" + uuid.NewString()
+		p := s.Payload
+		stage := "staging-v3/patches/" + uuid.NewString()
 		blob := p["transport"].(obj)
-		stop(tx.Row(`INSERT INTO patch_artifacts(patch_id,arch,platform,hash,size,storage_key) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, pid, p["arch"], p["platform"], p["artifact"].(obj)["sha256"], num(blob["size"]), stage).Scan(&existing))
-		stop(tx.Exec(`INSERT INTO v3_statements(release_id,artifact_id,patch_id,target_id,digest,document) VALUES($1,$2,$3,$4,$5,$6)`, o.release.ID, existing, pid, p["target_id"], s.Digest, data(env)))
-		return obj{"artifact_id": dec(existing), "statement_sha256": s.Digest, "staging_key": stage, "staging_size": p["transport"].(obj)["size"], "upload_expires": dec(time.Now().Add(30 * time.Minute).Unix())}
+		var id int64
+		stop(tx.Row(`INSERT INTO patch_artifacts(patch_id,arch,platform,hash,size,storage_key) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, pid, p["arch"], p["platform"], p["artifact"].(obj)["sha256"], num(blob["size"]), stage).Scan(&id))
+		stop(tx.Exec(`INSERT INTO v3_statements(release_id,artifact_id,patch_id,target_id,digest,document) VALUES($1,$2,$3,$4,$5,$6)`, o.release.ID, id, pid, p["target_id"], s.Digest, data(o.body["statement"].(obj))))
+		return obj{"artifact_id": dec(id), "statement_sha256": s.Digest, "staging_key": stage, "staging_size": blob["size"], "upload_expires": dec(time.Now().Add(patchStagingLifetime).Unix())}
 	})
-	// Persist the deadline and regenerate its MAC, including for an exact
-	// historical retry. A fresh request ID needs a new authority check.
 	grants, ok := o.svc.storage.(storage.StagingGrant)
 	need(ok, "storage_unavailable")
-	rec["upload_url"] = get(grants.StagingURL(val(rec, "staging_key"), num(rec["upload_expires"]), num(rec["staging_size"])))
+	expires := num(rec["upload_expires"])
+	if expires > time.Now().Unix() {
+		rec["upload_url"] = get(grants.StagingURL(val(rec, "staging_key"), expires, num(rec["staging_size"])))
+	} else {
+		// Renew only the upload grant. The receipt keeps the original registration and deadline.
+		o.tx(func(tx *db.AuthorityTx) {
+			_, a := o.authority(tx, true)
+			need(a.Digest == rec["delegation_sha256"] && a.Payload["generation"] == rec["generation"], "authority_conflict")
+			_, _, pending := o.findPendingArtifact(tx, a)
+			need(pending != nil, "artifact_unapproved")
+			for _, field := range []string{"artifact_id", "statement_sha256", "staging_key", "staging_size"} {
+				need(pending[field] == rec[field], "artifact_unapproved")
+			}
+			rec["upload_url"] = get(grants.StagingURL(val(rec, "staging_key"), time.Now().Add(patchStagingLifetime).Unix(), num(rec["staging_size"])))
+		})
+	}
 	delete(rec, "staging_key")
 	delete(rec, "staging_size")
 	delete(rec, "upload_expires")
