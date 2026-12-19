@@ -39,7 +39,8 @@ func AuthMiddleware(authService *auth.Service, store db.Store) func(http.Handler
 					return
 				}
 				if principal.Service != nil {
-					ctx := context.WithValue(r.Context(), serviceAccountKey, principal.Service)
+					ctx := db.WithServiceOrganization(r.Context(), principal.Service.Organization.OrgID)
+					ctx = context.WithValue(ctx, serviceAccountKey, principal.Service)
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}

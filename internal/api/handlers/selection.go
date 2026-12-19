@@ -25,6 +25,9 @@ func (e selectionError) Error() string { return e.Code }
 func conflict(code string) error       { return selectionError{409, code} }
 func invalid(code string) error        { return selectionError{400, code} }
 func selectionFailure(w http.ResponseWriter, e error) {
+	if serviceAccessDenied(w, e) {
+		return
+	}
 	var se selectionError
 	if errors.As(e, &se) {
 		respondCodedError(w, se.Status, se.Code, se.Code)

@@ -121,6 +121,9 @@ func (s *PgStore) SetReleasePlatformProduction(ctx context.Context, releaseID in
 }
 
 func setReleasePlatformProduction(ctx context.Context, tx selectionTx, releaseID int, platform, setting string) error {
+	if err := lockServiceReleaseApp(ctx, tx, releaseID); err != nil {
+		return err
+	}
 	var updated int
 	return tx.row(ctx, `INSERT INTO release_production_settings(release_id, platform, setting)
 		SELECT $1, $2, $3 WHERE $2 IN (`+releasePlatformsSQL+`)
@@ -183,4 +186,32 @@ func appPlatforms(ctx context.Context, store transactionStore, apps []uuid.UUID)
 		}
 	}
 	return result, nil
+}
+
+func createChannel(ctx context.Context, store transactionStore, appID uuid.UUID, name string) (*ChannelRow, error) {
+	row := &ChannelRow{AppID: appID, Name: name}
+	err := withAppWrite(ctx, store, appID, func(tx selectionTx) error {
+		return tx.row(ctx, `INSERT INTO channels (app_id, name) VALUES ($1, $2) RETURNING id, created_at`,
+			appID.String(), name).Scan(&row.ID, &row.CreatedAt)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
+func createAppSigningKey(ctx context.Context, store transactionStore, appID uuid.UUID, publicKeyPEM, wrappedPrivateKey string) (*SigningKeyRow, error) {
+	row := &SigningKeyRow{AppID: appID}
+	err := withAppWrite(ctx, store, appID, func(tx selectionTx) error {
+		if err := tx.exec(ctx, `INSERT INTO managed_signing_keys (app_id, public_key_pem, wrapped_private_key)
+			VALUES ($1,$2,$3) ON CONFLICT(app_id) DO NOTHING`, appID.String(), publicKeyPEM, wrappedPrivateKey); err != nil {
+			return err
+		}
+		return tx.row(ctx, `SELECT id, public_key_pem, wrapped_private_key FROM managed_signing_keys WHERE app_id=$1`,
+			appID.String()).Scan(&row.ID, &row.PublicKeyPEM, &row.WrappedPrivateKey)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return row, nil
 }

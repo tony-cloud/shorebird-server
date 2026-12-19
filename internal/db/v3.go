@@ -29,6 +29,9 @@ func (t *AuthorityTx) Rows(q string, args ...any) (selectionRows, error) {
 }
 func NoRow(err error) bool { return errors.Is(err, sql.ErrNoRows) || errors.Is(err, pgx.ErrNoRows) }
 func runAuthority(ctx context.Context, id int, tx selectionTx, f func(*AuthorityTx) error) error {
+	if err := lockServiceReleaseApp(ctx, tx, id); err != nil {
+		return err
+	}
 	var release ReleaseRow
 	if e := tx.row(ctx, `UPDATE releases SET id=id WHERE id=$1 RETURNING id,app_id,version,selection_protocol`, id).Scan(&release.ID, &release.AppID, &release.Version, &release.SelectionProtocol); e != nil {
 		return e

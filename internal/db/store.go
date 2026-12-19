@@ -125,7 +125,7 @@ type Store interface {
 	GetAppByID(ctx context.Context, appID uuid.UUID) (*AppRow, error)
 	GetAppByIDString(ctx context.Context, appID string) (*AppRow, error)
 	DeleteApp(ctx context.Context, appID uuid.UUID, orgID int) error
-	UpdateAppOrganization(ctx context.Context, appID uuid.UUID, orgID int) error
+	UpdateAppOrganization(ctx context.Context, appID uuid.UUID, sourceOrgID, destinationOrgID int) error
 	GetAppsByUserID(ctx context.Context, userID int) ([]AppRow, error)
 
 	// --- Channels ---

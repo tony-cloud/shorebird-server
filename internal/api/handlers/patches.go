@@ -190,6 +190,9 @@ func (h *PatchHandler) CreatePatchArtifact(w http.ResponseWriter, r *http.Reques
 	}
 
 	artifact, err := h.DB.CreatePatchArtifact(r.Context(), patchID, arch, platform, hash, storageKey, size, hs, phl, offlineExpiresAt)
+	if serviceAccessDenied(w, err) {
+		return
+	}
 	if errors.Is(err, db.ErrPatchImmutable) && release.SelectionProtocol == 1 {
 		// An interrupted supplemental upload can resume the same registration.
 		// The installed hash and its signing and expiry policy stay fixed.
@@ -349,6 +352,9 @@ func (h *PatchHandler) GetPatches(w http.ResponseWriter, r *http.Request) {
 }
 
 func patchActionFailure(w http.ResponseWriter, err error) {
+	if serviceAccessDenied(w, err) {
+		return
+	}
 	if errors.Is(err, db.ErrAppArchived) {
 		respondCodedError(w, http.StatusForbidden, "app_archived", "App is archived")
 		return

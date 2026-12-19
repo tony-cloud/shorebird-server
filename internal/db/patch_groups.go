@@ -68,17 +68,7 @@ func ValidPatchGroupName(name string) bool {
 // Serialize membership changes and lifecycle actions before checking caps or
 // selecting patches. SQLite needs a write before the transaction's first read.
 func lockGroupApp(ctx context.Context, tx selectionTx, appID uuid.UUID, publishing bool) error {
-	if err := tx.exec(ctx, `UPDATE apps SET id=id WHERE id=$1`, appID.String()); err != nil {
-		return err
-	}
-	var archived bool
-	if err := tx.row(ctx, `SELECT archived_at IS NOT NULL FROM apps WHERE id=$1`, appID.String()).Scan(&archived); err != nil {
-		return err
-	}
-	if archived && publishing {
-		return ErrAppArchived
-	}
-	return nil
+	return lockApp(ctx, tx, "$1", appID.String(), publishing)
 }
 
 func groupID(ctx context.Context, tx selectionTx, appID uuid.UUID, name string) (int, error) {

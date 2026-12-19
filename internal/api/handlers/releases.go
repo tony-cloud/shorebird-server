@@ -257,7 +257,12 @@ func (h *ReleaseHandler) DeleteRelease(w http.ResponseWriter, r *http.Request) {
 	if !h.releaseBelongsToApp(w, r, releaseID, appID) {
 		return
 	}
-	if err := h.DB.DeleteRelease(r.Context(), releaseID); err != nil {
+	err = h.DB.DeleteRelease(r.Context(), releaseID)
+	if serviceAccessDenied(w, err) {
+		return
+	}
+	// Another request may have deleted the release before the service app lock.
+	if err != nil && !db.NoRow(err) {
 		respondError(w, http.StatusInternalServerError, "Failed to delete release", strPtr(err.Error()))
 		return
 	}
@@ -346,6 +351,9 @@ func (h *ReleaseHandler) CreateReleaseArtifact(w http.ResponseWriter, r *http.Re
 	}
 
 	artifact, err := h.DB.CreateReleaseArtifact(r.Context(), releaseID, arch, platform, hash, storageKey, size, canSideload, phl, signing)
+	if serviceAccessDenied(w, err) {
+		return
+	}
 	if err != nil {
 		if errors.Is(err, db.ErrAppArchived) {
 			respondCodedError(w, http.StatusForbidden, "app_archived", "App is archived")

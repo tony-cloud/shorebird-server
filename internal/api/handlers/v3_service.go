@@ -98,6 +98,9 @@ func v3Error(w http.ResponseWriter, err error) {
 			status = 409
 		}
 	}
+	if errors.Is(err, db.ErrServiceOrganization) {
+		status, code = http.StatusForbidden, "entitlement_denied"
+	}
 	if errors.Is(err, db.ErrSelectionProtocol) {
 		status, code = 409, "selection_protocol_mismatch"
 	}

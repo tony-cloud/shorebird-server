@@ -144,6 +144,9 @@ func (h *AppHandler) SetReleasePlatformProduction(w http.ResponseWriter, r *http
 		return
 	}
 	err := h.DB.SetReleasePlatformProduction(r.Context(), id, platform, req.Setting)
+	if serviceAccessDenied(w, err) {
+		return
+	}
 	if db.NoRow(err) {
 		respondCodedError(w, 404, "release_production_platform_not_found", "Release has no such platform")
 		return

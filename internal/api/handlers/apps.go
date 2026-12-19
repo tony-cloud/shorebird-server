@@ -316,7 +316,10 @@ func (h *AppHandler) TransferApp(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusForbidden, "Organization admin access required", nil)
 		return
 	}
-	if err := h.DB.UpdateAppOrganization(r.Context(), id, req.OrganizationID); err != nil {
+	if err := h.DB.UpdateAppOrganization(r.Context(), id, app.OrganizationID, req.OrganizationID); db.NoRow(err) {
+		respondCodedError(w, http.StatusNotFound, "app_not_found", "App not found")
+		return
+	} else if err != nil {
 		respondError(w, http.StatusInternalServerError, "Failed to transfer app", strPtr(err.Error()))
 		return
 	}
@@ -381,6 +384,9 @@ func (h *ChannelHandler) CreateChannel(w http.ResponseWriter, r *http.Request) {
 	}
 
 	channel, err := h.DB.CreateChannel(r.Context(), id, req.Channel)
+	if serviceAccessDenied(w, err) {
+		return
+	}
 	if err != nil {
 		respondError(w, http.StatusConflict, "Channel already exists", strPtr(err.Error()))
 		return

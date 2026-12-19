@@ -120,8 +120,13 @@ func loadSelectionState(c context.Context, t selectionTx, id int) (*selection.St
 	return state, nil
 }
 func selectionTransaction(c context.Context, t selectionTx, id int, f func(*selection.State, *SelectionCatalog) error) error {
-	// A write before the first read also acquires SQLite's writer lock, avoiding
-	// deferred read-to-write upgrades under contention.
+	if err := lockServiceReleaseApp(c, t, id); err != nil {
+		return err
+	}
+	return selectionForLockedApp(c, t, id, f)
+}
+
+func selectionForLockedApp(c context.Context, t selectionTx, id int, f func(*selection.State, *SelectionCatalog) error) error {
 	if e := t.exec(c, `UPDATE releases SET id=id WHERE id=$1`, id); e != nil {
 		return e
 	}
@@ -280,21 +285,8 @@ func (s *PgStore) CreateReleaseWithProtocol(c context.Context, app uuid.UUID, v,
 	return r, tx.Commit(c)
 }
 
-// The app may have been archived while the multipart request was being read.
-// Lock it before the release so the archive and upload grant serialize.
-func lockArtifactApp(c context.Context, t selectionTx, ownerQuery string, id int) error {
-	var archived bool
-	if err := t.row(c, "UPDATE apps SET id=id WHERE id=("+ownerQuery+") RETURNING archived_at IS NOT NULL", id).Scan(&archived); err != nil {
-		return err
-	}
-	if archived {
-		return ErrAppArchived
-	}
-	return nil
-}
-
 func guardReleaseArtifact(c context.Context, t selectionTx, id int, platform, key string, mode *string, keyID *int) error {
-	if err := lockArtifactApp(c, t, `SELECT app_id FROM releases WHERE id=$1`, id); err != nil {
+	if err := lockApp(c, t, releaseAppID, id, true); err != nil {
 		return err
 	}
 	if e := t.exec(c, `UPDATE releases SET id=id WHERE id=$1`, id); e != nil {
@@ -343,7 +335,7 @@ func guardReleaseArtifact(c context.Context, t selectionTx, id int, platform, ke
 	return nil
 }
 func guardPatchArtifact(c context.Context, t selectionTx, patchID int, arch, platform, key string) error {
-	if err := lockArtifactApp(c, t, `SELECT r.app_id FROM releases r JOIN patches p ON p.release_id=r.id WHERE p.id=$1`, patchID); err != nil {
+	if err := lockApp(c, t, patchAppID, patchID, true); err != nil {
 		return err
 	}
 	if e := t.exec(c, `UPDATE releases SET id=id WHERE id=(SELECT release_id FROM patches WHERE id=$1)`, patchID); e != nil {

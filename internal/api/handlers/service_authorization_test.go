@@ -158,14 +158,49 @@ func TestServiceAccountAuthorization(t *testing.T) {
 	}
 }
 
-type transferBeforeDeleteStore struct {
+type transferBeforeMutationStore struct {
 	db.Store
 	transfer func()
 }
 
-func (s transferBeforeDeleteStore) DeleteApp(ctx context.Context, id uuid.UUID, orgID int) error {
+func (s transferBeforeMutationStore) DeleteApp(ctx context.Context, id uuid.UUID, orgID int) error {
 	s.transfer()
 	return s.Store.DeleteApp(ctx, id, orgID)
+}
+
+func (s transferBeforeMutationStore) UpdateAppOrganization(ctx context.Context, id uuid.UUID, sourceOrgID, destinationOrgID int) error {
+	s.transfer()
+	return s.Store.UpdateAppOrganization(ctx, id, sourceOrgID, destinationOrgID)
+}
+
+func TestAppTransferRejectsStaleSource(t *testing.T) {
+	f := newAPIFixture(t)
+	creator := f.serviceCreator(t)
+	first, err := f.db.CreateOrganization(t.Context(), "First destination", "team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := f.db.CreateOrganization(t.Context(), "Second destination", "team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/apps/" + f.app.ID.String()
+	store := transferBeforeMutationStore{Store: f.db, transfer: func() {
+		f.appRequest(t, "PATCH", path+"/transfer", creator, fmt.Sprintf(`{"organization_id":%d}`, first), 204)
+	}}
+	router := NewRouter(f.auth, store, f.objects, nil, "", PatchDeliveryConfig{})
+	body := bytes.NewBufferString(fmt.Sprintf(`{"organization_id":%d}`, second))
+	req := httptest.NewRequest(http.MethodPatch, path+"/transfer", body)
+	req.Header.Set("Authorization", "Bearer "+creator)
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != 404 || readObj(w.Body.String())["code"] != "app_not_found" {
+		t.Fatalf("stale transfer returned %d %s", w.Code, w.Body)
+	}
+	if got := f.appRequest(t, "GET", path, creator, "", 200)["organization_id"]; got != float64(first) {
+		t.Fatalf("expected app in organization %d, got %v", first, got)
+	}
 }
 
 func TestServiceAccountDeleteAfterTransfer(t *testing.T) {
@@ -178,7 +213,7 @@ func TestServiceAccountDeleteAfterTransfer(t *testing.T) {
 	}
 	path := "/api/v1/apps/" + f.app.ID.String()
 	// Complete a human transfer after authorization but before the DELETE statement.
-	store := transferBeforeDeleteStore{Store: f.db, transfer: func() {
+	store := transferBeforeMutationStore{Store: f.db, transfer: func() {
 		f.appRequest(t, "PATCH", path+"/transfer", creator, fmt.Sprintf(`{"organization_id":%d}`, other), 204)
 	}}
 	router := NewRouter(f.auth, store, f.objects, nil, "", PatchDeliveryConfig{})

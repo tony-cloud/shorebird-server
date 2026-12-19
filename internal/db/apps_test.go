@@ -76,4 +76,18 @@ func testAppControls(t *testing.T, store Store) {
 	if settings["ios"] != "automatic" {
 		t.Fatalf("production reset failed: %v", settings)
 	}
+
+	first, err := store.CreateOrganization(ctx, "First destination", "team")
+	must(err)
+	second, err := store.CreateOrganization(ctx, "Second destination", "team")
+	must(err)
+	must(store.UpdateAppOrganization(ctx, app.ID, org, first))
+	if err := store.UpdateAppOrganization(ctx, app.ID, org, second); !NoRow(err) {
+		t.Fatalf("expected no row for stale transfer, got %v", err)
+	}
+	transferred, err := store.GetAppByID(ctx, app.ID)
+	must(err)
+	if transferred.OrganizationID != first {
+		t.Fatalf("stale transfer changed organization from %d to %d", first, transferred.OrganizationID)
+	}
 }

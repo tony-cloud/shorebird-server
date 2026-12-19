@@ -237,6 +237,9 @@ func (h buildHandler) symbols(w http.ResponseWriter, r *http.Request) {
 	}
 	url := h.session(&u)
 	if err = h.db.BuildAssets().OpenUploads(r.Context(), []db.BuildUpload{u}); err != nil {
+		if serviceAccessDenied(w, err) {
+			return
+		}
 		buildFailure(w, 424, code+"error")
 		return
 	}

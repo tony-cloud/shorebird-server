@@ -145,7 +145,7 @@ func TestBuildSymbolOptIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = f.db.UpdateAppOrganization(ctx, f.app.ID, org); err != nil {
+	if err = f.db.UpdateAppOrganization(ctx, f.app.ID, f.app.OrganizationID, org); err != nil {
 		t.Fatal(err)
 	}
 	putBuild(t, f, u.URL, "bytes 0-2/3", "xyz", 404, "")

@@ -285,9 +285,10 @@ func (db *PgStore) DeleteApp(ctx context.Context, appID uuid.UUID, orgID int) er
 	return db.queryRow(ctx, deleteAppSQL, appID, orgID).Scan(&found)
 }
 
-func (db *PgStore) UpdateAppOrganization(ctx context.Context, appID uuid.UUID, orgID int) error {
-	_, err := db.exec(ctx, `UPDATE apps SET organization_id = $1, updated_at = NOW() WHERE id = $2`, orgID, appID)
-	return err
+func (db *PgStore) UpdateAppOrganization(ctx context.Context, appID uuid.UUID, sourceOrgID, destinationOrgID int) error {
+	var found int
+	return db.queryRow(ctx, `UPDATE apps SET organization_id = $1, updated_at = NOW()
+		WHERE id = $2 AND organization_id = $3 RETURNING 1`, destinationOrgID, appID, sourceOrgID).Scan(&found)
 }
 
 // GetAppsByUserID returns all apps the user has access to via org memberships.
@@ -318,16 +319,7 @@ func (db *PgStore) GetAppsByUserID(ctx context.Context, userID int) ([]AppRow, e
 
 // CreateChannel creates a new channel for an app.
 func (db *PgStore) CreateChannel(ctx context.Context, appID uuid.UUID, name string) (*ChannelRow, error) {
-	row := &ChannelRow{}
-	err := db.queryRow(ctx,
-		`INSERT INTO channels (app_id, name) VALUES ($1, $2)
-		 RETURNING id, app_id, name, created_at`,
-		appID, name,
-	).Scan(&row.ID, &row.AppID, &row.Name, &row.CreatedAt)
-	if err != nil {
-		return nil, err
-	}
-	return row, nil
+	return createChannel(ctx, db, appID, name)
 }
 
 // GetChannelsByAppID returns all channels for an app.
@@ -452,8 +444,7 @@ func (db *PgStore) GetReleasePlatformStatuses(ctx context.Context, releaseID int
 }
 
 func (db *PgStore) DeleteRelease(ctx context.Context, releaseID int) error {
-	_, err := db.exec(ctx, `DELETE FROM releases WHERE id = $1`, releaseID)
-	return err
+	return deleteRelease(ctx, db, releaseID)
 }
 
 // --- Release artifact queries ---
@@ -941,11 +932,7 @@ func (db *PgStore) GetSigningKeyByID(ctx context.Context, keyID int) (*SigningKe
 	return row, err
 }
 func (db *PgStore) CreateAppSigningKey(ctx context.Context, appID uuid.UUID, publicKeyPEM, wrappedPrivateKey string) (*SigningKeyRow, error) {
-	_, err := db.exec(ctx, `INSERT INTO managed_signing_keys (app_id, public_key_pem, wrapped_private_key) VALUES ($1,$2,$3) ON CONFLICT(app_id) DO NOTHING`, appID, publicKeyPEM, wrappedPrivateKey)
-	if err != nil {
-		return nil, err
-	}
-	return db.GetAppSigningKey(ctx, appID)
+	return createAppSigningKey(ctx, db, appID, publicKeyPEM, wrappedPrivateKey)
 }
 
 // Ping checks that the database answers (supervisor health heartbeat).

@@ -22,6 +22,9 @@ import (
 )
 
 func patchGroupFailure(w http.ResponseWriter, err error) {
+	if serviceAccessDenied(w, err) {
+		return
+	}
 	var se selectionError
 	switch {
 	case errors.As(err, &se), errors.Is(err, db.ErrSelectionProtocol):

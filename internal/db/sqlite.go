@@ -273,9 +273,10 @@ func (s *SqliteStore) DeleteApp(ctx context.Context, appID uuid.UUID, orgID int)
 	var found int
 	return s.db.QueryRowContext(ctx, deleteAppSQL, appID.String(), orgID).Scan(&found)
 }
-func (s *SqliteStore) UpdateAppOrganization(ctx context.Context, appID uuid.UUID, orgID int) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE apps SET organization_id = ?, updated_at = ? WHERE id = ?`, orgID, rfcNow(), appID.String())
-	return err
+func (s *SqliteStore) UpdateAppOrganization(ctx context.Context, appID uuid.UUID, sourceOrgID, destinationOrgID int) error {
+	var found int
+	return s.db.QueryRowContext(ctx, `UPDATE apps SET organization_id = ?, updated_at = ?
+		WHERE id = ? AND organization_id = ? RETURNING 1`, destinationOrgID, rfcNow(), appID.String(), sourceOrgID).Scan(&found)
 }
 func (s *SqliteStore) GetAppsByUserID(ctx context.Context, userID int) ([]AppRow, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT a.id, a.organization_id, a.display_name, a.created_at, a.updated_at, a.archived_at, a.crash_reporting_enabled FROM apps a JOIN organization_memberships om ON a.organization_id = om.organization_id WHERE om.user_id = ? ORDER BY a.display_name, a.id`, userID)
@@ -301,12 +302,7 @@ func scanApps(rows *sql.Rows) ([]AppRow, error) {
 
 // --- Channels ---
 func (s *SqliteStore) CreateChannel(ctx context.Context, appID uuid.UUID, name string) (*ChannelRow, error) {
-	r := &ChannelRow{AppID: appID, Name: name}
-	err := s.db.QueryRowContext(ctx, `INSERT INTO channels (app_id, name) VALUES (?, ?) RETURNING id, created_at`, appID.String(), name).Scan(&r.ID, &r.CreatedAt)
-	if err != nil {
-		return nil, err
-	}
-	return r, nil
+	return createChannel(ctx, s, appID, name)
 }
 func (s *SqliteStore) GetChannelsByAppID(ctx context.Context, appID uuid.UUID) ([]ChannelRow, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, app_id, name, created_at FROM channels WHERE app_id = ? ORDER BY name`, appID.String())
@@ -406,8 +402,7 @@ func (s *SqliteStore) GetReleasePlatformStatuses(ctx context.Context, releaseID 
 	return result, nil
 }
 func (s *SqliteStore) DeleteRelease(ctx context.Context, releaseID int) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM releases WHERE id = ?`, releaseID)
-	return err
+	return deleteRelease(ctx, s, releaseID)
 }
 
 // --- Release Artifacts ---
@@ -787,11 +782,7 @@ func (s *SqliteStore) GetSigningKeyByID(ctx context.Context, keyID int) (*Signin
 	return row, err
 }
 func (s *SqliteStore) CreateAppSigningKey(ctx context.Context, appID uuid.UUID, publicKeyPEM, wrappedPrivateKey string) (*SigningKeyRow, error) {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO managed_signing_keys (app_id, public_key_pem, wrapped_private_key) VALUES (?, ?, ?) ON CONFLICT(app_id) DO NOTHING`, appID, publicKeyPEM, wrappedPrivateKey)
-	if err != nil {
-		return nil, err
-	}
-	return s.GetAppSigningKey(ctx, appID)
+	return createAppSigningKey(ctx, s, appID, publicKeyPEM, wrappedPrivateKey)
 }
 
 // Ping checks that the database answers (supervisor health heartbeat).

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 	"slices"
 
@@ -22,6 +23,14 @@ func allowServiceRoles(roles ...string) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func serviceAccessDenied(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, db.ErrServiceOrganization) {
+		return false
+	}
+	respondError(w, http.StatusForbidden, "Service account access denied", nil)
+	return true
 }
 
 func requireAppAccess(w http.ResponseWriter, r *http.Request, store db.Store, appID uuid.UUID, manage bool) (*db.AppRow, bool) {

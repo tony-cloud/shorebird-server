@@ -84,7 +84,7 @@ func updateGroupedRelease(ctx context.Context, store transactionStore, appID uui
 			if update.PublishSelection == nil {
 				return ErrSelectionProtocol
 			}
-			return selectionTransaction(ctx, tx, releaseID, update.PublishSelection)
+			return selectionForLockedApp(ctx, tx, releaseID, update.PublishSelection)
 		}
 		metadata := "{}"
 		if update.Metadata != nil {
@@ -97,5 +97,14 @@ func updateGroupedRelease(ctx context.Context, store transactionStore, appID uui
 		return tx.exec(ctx, `INSERT INTO release_platform_statuses(release_id,platform,status,metadata) VALUES($1,$2,$3,$4)
 			ON CONFLICT(release_id,platform) DO UPDATE SET status=excluded.status,metadata=excluded.metadata,updated_at=CURRENT_TIMESTAMP`,
 			releaseID, update.Platform, update.Status, metadata)
+	})
+}
+
+func deleteRelease(ctx context.Context, store transactionStore, releaseID int) error {
+	return store.withTx(ctx, func(tx selectionTx) error {
+		if err := lockServiceReleaseApp(ctx, tx, releaseID); err != nil {
+			return err
+		}
+		return tx.exec(ctx, `DELETE FROM releases WHERE id=$1`, releaseID)
 	})
 }

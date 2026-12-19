@@ -99,6 +99,9 @@ func (h buildHandler) assetTarget(w http.ResponseWriter, r *http.Request, code s
 }
 
 func assetStoreError(w http.ResponseWriter, err error, code string) {
+	if serviceAccessDenied(w, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, db.ErrBuildFrozen):
 		buildFailure(w, 409, code+"patch_under_approval")

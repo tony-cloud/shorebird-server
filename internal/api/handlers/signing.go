@@ -61,6 +61,9 @@ func (h *SigningHandler) GetSigningKey(w http.ResponseWriter, r *http.Request) {
 	if errors.Is(err, sql.ErrNoRows) || errors.Is(err, pgx.ErrNoRows) {
 		key, err = h.createKey(r.Context(), appID)
 	}
+	if serviceAccessDenied(w, err) {
+		return
+	}
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "Failed to load managed signing key", nil)
 		return
