@@ -91,6 +91,7 @@ type Store interface {
 	CrashReportingStore
 	AccountStore
 	IdentityStore
+	GitHubActionsStore
 	DirectoryStore
 	Close()
 

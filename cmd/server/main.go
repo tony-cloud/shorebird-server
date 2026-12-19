@@ -61,6 +61,14 @@ type coreEnv struct {
 // caller then decides between exiting and maintenance.
 func runCore(ctx context.Context, env *coreEnv) (exitCode int, fail *startupFailure) {
 	cfg := env.cfg
+	var actions *auth.GitHubActionsVerifier
+	if cfg.Auth.GitHubActionsOIDCEnabled {
+		var err error
+		actions, err = auth.NewGitHubActionsVerifier(cfg.Server.BaseURL, nil)
+		if err != nil {
+			return 0, operatorFailure("GITHUB_ACTIONS_OIDC_INVALID", "config", "Set SERVER_BASE_URL to the public HTTPS origin or disable GITHUB_ACTIONS_OIDC_ENABLED", nil)
+		}
+	}
 	var signingMasterKey []byte
 	if cfg.Signing.MasterKey != "" {
 		var err error
@@ -162,9 +170,10 @@ func runCore(ctx context.Context, env *coreEnv) (exitCode int, fail *startupFail
 		AESSecret:             []byte(cfg.PatchDelivery.AESSecret),
 		CacheEncryptedPatches: cfg.PatchDelivery.CacheEncryptedPatches,
 	}, handlers.RouterOptions{
-		V3:           v3Config,
-		Signing:      handlers.SigningConfig{MasterKey: signingMasterKey},
-		ServerUpdate: &handlers.ServerUpdateHandler{DB: database, Service: env.service, Auditor: env.auditor, LocalSecret: localSecret},
+		GitHubActions: actions,
+		V3:            v3Config,
+		Signing:       handlers.SigningConfig{MasterKey: signingMasterKey},
+		ServerUpdate:  &handlers.ServerUpdateHandler{DB: database, Service: env.service, Auditor: env.auditor, LocalSecret: localSecret},
 	})
 
 	handler, err := artifactgateway.Wrap(router, os.Getenv("SHOREBIRD_ARTIFACTS_DIR"), os.Getenv("ARTIFACT_PROXY_UPSTREAM"))

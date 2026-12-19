@@ -109,7 +109,7 @@ func (h *AuthHandler) refreshUser(w http.ResponseWriter, r *http.Request, id int
 }
 
 func (h *AuthHandler) rotateRefresh(w http.ResponseWriter, r *http.Request, old string, oauth bool) {
-	if old == "" || strings.HasPrefix(old, "sb_api_") {
+	if old == "" || strings.HasPrefix(old, "sb_api_") || strings.HasPrefix(old, auth.GitHubActionsTokenPrefix) {
 		rejectRefresh(w, oauth)
 		return
 	}

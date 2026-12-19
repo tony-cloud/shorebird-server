@@ -746,6 +746,7 @@ func (s *SqliteStore) migrate(ctx context.Context) error {
 		s.migrateDirectory,
 		s.migrateAccounts,
 		s.migrateIdentity,
+		s.migrateGitHubActions,
 	} {
 		if err := migrate(ctx); err != nil {
 			return err

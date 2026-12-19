@@ -76,7 +76,8 @@ All settings via environment variables. See `.env.example` for the full list.
 | `STORAGE_LOCAL_DIR` | `data/storage` | Local storage directory |
 | `JWT_SECRET` | *(insecure default)* | Set in production! |
 | `SERVER_PORT` | `8080` | HTTP port |
-| `SERVER_BASE_URL` | `http://localhost:8080` | Public URL for download links |
+| `SERVER_BASE_URL` | `http://localhost:8080` | Public URL for download links. GitHub Actions OIDC requires an HTTPS origin. |
+| `GITHUB_ACTIONS_OIDC_ENABLED` | `false` | Allow GitHub Actions jobs matching service account trust rules to exchange ID tokens. |
 | `SHOREBIRD_ARTIFACTS_DIR` | *(empty)* | Optional extracted public artifact mirror root containing `shorebird/` |
 | `ARTIFACT_PROXY_UPSTREAM` | *(empty)* | Optional HTTP(S) artifact_proxy origin, e.g. `http://127.0.0.1:8082` |
 | `SMTP_HOST` | *(empty)* | SMTP host for verification/reset emails; empty logs links |
@@ -298,7 +299,8 @@ shorebird login
 ```
 
 Then use `shorebird init`, `shorebird release`, and `shorebird patch` as normal.
-For CI, keep both URLs and replace `shorebird login` with a
+For CI, keep both URLs and skip `shorebird login`. Use
+[GitHub Actions OIDC](docs/ENTERPRISE_DIRECTORY.md#github-actions-oidc) or a
 [service account key from your secret store](docs/ENTERPRISE_DIRECTORY.md#using-a-key-in-ci).
 Use `/account` to review logins and `/account/api-keys` for personal keys.
 
@@ -323,7 +325,7 @@ is also available on the running server at `/api/v1/openapi.yaml`.
 | Method | Path | Description |
 |--------|------|-------------|
 | POST | `/auth/register` | Register a new user |
-| POST | `/auth/token` | Login (get JWT) |
+| POST | `/auth/token` | Password login, CLI authorization code, refresh or GitHub Actions token exchange |
 | POST | `/auth/refresh` | Refresh JWT |
 | POST | `/auth/revoke` | Sign out with a refresh token |
 | GET | `/auth/public-settings` | Registration/SSO capabilities for login UI |

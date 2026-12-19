@@ -61,8 +61,9 @@ type StorageConfig struct {
 
 // AuthConfig holds JWT authentication configuration.
 type AuthConfig struct {
-	JWTSecret     string
-	TokenDuration time.Duration
+	GitHubActionsOIDCEnabled bool
+	JWTSecret                string
+	TokenDuration            time.Duration
 }
 
 // EmailConfig holds SMTP configuration for account emails.
@@ -155,8 +156,9 @@ func Load() *Config {
 		},
 		Signing: SigningConfig{MasterKey: os.Getenv("PATCH_SIGNING_MASTER_KEY")},
 		Auth: AuthConfig{
-			JWTSecret:     envOrDefault("JWT_SECRET", "change-me-in-production-use-a-long-random-string"),
-			TokenDuration: 24 * time.Hour,
+			GitHubActionsOIDCEnabled: envBoolOrDefault("GITHUB_ACTIONS_OIDC_ENABLED", false),
+			JWTSecret:                envOrDefault("JWT_SECRET", "change-me-in-production-use-a-long-random-string"),
+			TokenDuration:            24 * time.Hour,
 		},
 		Email: EmailConfig{
 			Host:     envOrDefault("SMTP_HOST", ""),

@@ -23,8 +23,9 @@ var openAPISpec []byte
 
 // RouterOptions are optional router components.
 type RouterOptions struct {
-	V3      *V3Config
-	Signing SigningConfig
+	GitHubActions *authpkg.GitHubActionsVerifier
+	V3            *V3Config
+	Signing       SigningConfig
 	// ServerUpdate adds the administrator self-update API (nil: not mounted).
 	ServerUpdate *ServerUpdateHandler
 }
@@ -60,7 +61,7 @@ func NewRouterWithOptions(authService *authpkg.Service, database db.Store, store
 	if len(opts.Signing.MasterKey) > 0 {
 		signingHandler.MasterKey = append([]byte(nil), opts.Signing.MasterKey...)
 	}
-	authHandler := &AuthHandler{DB: database, AuthService: authService, Mailer: mailer, BaseURL: baseURL}
+	authHandler := &AuthHandler{DB: database, AuthService: authService, Mailer: mailer, BaseURL: baseURL, GitHubActions: opts.GitHubActions}
 	userHandler := &UserHandler{DB: database, BaseURL: baseURL}
 	appHandler := &AppHandler{DB: database}
 	channelHandler := &ChannelHandler{DB: database}
@@ -75,7 +76,7 @@ func NewRouterWithOptions(authService *authpkg.Service, database db.Store, store
 	storageHandler := NewStorageHandler(store)
 
 	// Auth middleware
-	authMw := middleware.AuthMiddleware(authService, database)
+	authMw := middleware.AuthMiddlewareWithGitHubActions(authService, database, opts.GitHubActions.Audience())
 
 	if opts.ServerUpdate != nil && opts.ServerUpdate.LocalSecret != "" {
 		opts.ServerUpdate.LocalRoutes(r)

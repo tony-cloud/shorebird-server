@@ -48,6 +48,25 @@ to manage credentials. Older `sb_api_<JWT>` aliases still work on compatible
 routes. The prefix does not hide the JWT or give it a separate lifetime.
 A wrapped JWT cannot perform console actions or renew a console session.
 
+### GitHub Actions token exchange
+
+With [GitHub Actions OIDC](ENTERPRISE_DIRECTORY.md#github-actions-oidc) enabled,
+the CLI posts four form fields to `/auth/token` using the
+[RFC 8693 exchange](https://www.rfc-editor.org/rfc/rfc8693.html#section-2.2).
+
+| Field | Value |
+| --- | --- |
+| `grant_type` | `urn:ietf:params:oauth:grant-type:token-exchange` |
+| `subject_token_type` | `urn:ietf:params:oauth:token-type:id_token` |
+| `subject_token` | Single-use GitHub ID token with the public `AUTH_SERVICE_URL` as its sole audience |
+| `audience` | `urn:shorebird:project:<id>` where `<id>` is the service account's organization ID |
+
+The response contains a 900-second service bearer and no refresh token.
+Each renewal needs a fresh GitHub ID token. An HTTP 400 response can indicate
+a disabled grant (`unsupported_grant_type`), a malformed project audience
+(`invalid_target`) or a rejected request, token or rule match (`invalid_request`).
+If the server cannot obtain required signing keys, it returns HTTP 503.
+
 ## Apps and releases
 
 `apps archive` keeps the app and its history, hides it from default listings

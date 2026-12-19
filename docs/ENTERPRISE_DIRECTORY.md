@@ -4,7 +4,7 @@ A new installation has no enterprises. Server administrators see only enterprise
 
 ## Provision an enterprise
 
-Run the server migrations first (PostgreSQL through migration 016 or SQLite startup). Back up the database and use a privileged SQL connection. On SQLite, enable foreign keys on the connection with `PRAGMA foreign_keys = ON;` before opening a transaction.
+Run the server migrations first (PostgreSQL through migration 017 or SQLite startup). Back up the database and use a privileged SQL connection. On SQLite, enable foreign keys on the connection with `PRAGMA foreign_keys = ON;` before opening a transaction.
 
 Look up the existing users and organizations.
 
@@ -83,4 +83,51 @@ export AUTH_SERVICE_URL=https://your.example/auth
 
 Creating a GitHub rule requires outbound HTTPS access to `api.github.com`. The server resolves the login and pins the returned numeric owner ID. A failed lookup leaves the account unchanged. To trust a replacement owner, delete the obsolete rule and create a new one.
 
-The server stores trust rules but does not exchange GitHub OIDC tokens. Use a service key for CI.
+## GitHub Actions OIDC
+
+GitHub Actions can sign in as a service account without a stored Shorebird secret. Exchange is off by default. Before enabling it, review **all existing trust rules** and remove broad or obsolete grants. Protect the branch, workflow files and deployment environment. Give the account the least privilege it needs.
+
+### Configure the server and rule
+
+Apply PostgreSQL migration 017 or start the updated SQLite server. Set `SERVER_BASE_URL=https://your.example` to the public HTTPS origin. Use a lowercase DNS host and omit the default HTTPS port `:443`. Keep any nondefault port, for example `https://your.example:8443`. The server accepts a trailing slash on `SERVER_BASE_URL`. Credentials, other paths, queries and fragments are rejected when OIDC is enabled. Allow outbound HTTPS to `token.actions.githubusercontent.com/.well-known/jwks` for signing keys.
+
+On an administrator's workstation, set both [CLI URLs](#using-a-key-in-ci) and sign in as an organization owner or admin. For an existing account named `release-bot` in organization 42, run the following command.
+
+```bash
+shorebird service-accounts trust add release-bot --org-id 42 \
+  --github-repo acme/app --workflow release.yml \
+  --ref main --environment production
+```
+
+This rule requires a [reusable workflow](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-with-reusable-workflows) in the caller's repository. The signed [GitHub claims](https://docs.github.com/en/actions/reference/security/oidc) must meet these conditions.
+
+- `job_workflow_ref` names `acme/app/.github/workflows/release.yml@<ref-or-sha>`. The workflow path is case-sensitive. A missing claim or a workflow in another repository fails. The caller's `workflow_ref` cannot substitute for it.
+- The caller's `ref` is `refs/heads/main`. The server ignores the called workflow's `@` suffix for this check. Ref patterns match exactly or use a single final `*` for a case-sensitive prefix, such as `refs/tags/v*`.
+- The job's `environment` is `production`. Owner, repository and environment names ignore case. Omitting either the ref or environment constraint leaves that field unrestricted.
+
+Set `GITHUB_ACTIONS_OIDC_ENABLED=true` and restart every server instance. Only GitHub's `https://token.actions.githubusercontent.com` issuer is supported.
+
+### Configure the job
+
+Grant `id-token: write` to the calling job and the reusable workflow job. In the reusable workflow, include these job settings alongside any other required permissions.
+
+```yaml
+permissions:
+  contents: read
+  id-token: write
+environment: production
+env:
+  SHOREBIRD_HOSTED_URL: https://your.example
+  AUTH_SERVICE_URL: https://your.example/auth
+  SHOREBIRD_PROJECT_ID: '42'
+```
+
+Use the organization ID printed by `trust add` as the project ID. It selects the organization's rules. GitHub's ID token audience must match `AUTH_SERVICE_URL` exactly. To match Dart's URI formatting, remove any trailing slash from the origin before appending `/auth`, for example `https://your.example:8443/auth`. The CLI sends a separate [exchange audience](UPSTREAM_COMPATIBILITY.md#github-actions-token-exchange) for the project.
+
+Run the CLI on a clean runner without `shorebird login` or `SHOREBIRD_TOKEN`. The CLI prefers that token, then configured GitHub Actions OIDC, then stored login. Verify a permitted read and the rule's last-use time before revoking the old CI key. Keep tokens and request bodies out of logs.
+
+### Revoke access
+
+Each GitHub ID token can be exchanged once. Matching multiple accounts fails. If several rules match one account, the oldest matching rule binds the 15-minute bearer. Role changes apply on the next request. Delete the bound rule or account to invalidate the bearer immediately. Remove all overlapping rules to prevent a new exchange. Recreating a rule cannot restore an old bearer.
+
+Disabling OIDC on every instance blocks exchange and bearer use while disabled. Existing API keys and human sessions remain independent.

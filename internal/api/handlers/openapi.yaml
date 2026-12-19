@@ -204,7 +204,12 @@ paths:
   /auth/token:
     post:
       operationId: createAuthToken
-      description: JSON password login starts a console session. A form authorization code starts a CLI session. Form refresh rotates the refresh token and preserves the session origin.
+      description: |
+        JSON password login starts a console session. A form authorization code
+        starts a CLI session. Form refresh rotates the refresh token and preserves
+        the session origin. When enabled, GitHub Actions token exchange issues a
+        15-minute service bearer without a session or refresh token. Send each
+        of the four exchange fields once in the form body only (16 KiB maximum).
       security: []
       tags: [auth]
       requestBody:
@@ -218,7 +223,7 @@ paths:
               type: object
               required: [grant_type]
               properties:
-                grant_type: {type: string, enum: [authorization_code, refresh_token]}
+                grant_type: {type: string, enum: [authorization_code, refresh_token, 'urn:ietf:params:oauth:grant-type:token-exchange']}
                 code: {type: string}
                 refresh_token: {type: string}
               oneOf:
@@ -226,9 +231,32 @@ paths:
                   required: [code]
                 - properties: {grant_type: {const: refresh_token}}
                   required: [refresh_token]
+                - required: [grant_type, subject_token_type, subject_token, audience]
+                  additionalProperties: false
+                  properties:
+                    grant_type: {const: 'urn:ietf:params:oauth:grant-type:token-exchange'}
+                    subject_token_type: {const: 'urn:ietf:params:oauth:token-type:id_token'}
+                    subject_token:
+                      type: string
+                      minLength: 1
+                      writeOnly: true
+                      description: Single-use GitHub Actions ID token with the server's public HTTPS origin plus /auth as its sole audience.
+                    audience:
+                      type: string
+                      pattern: '^urn:shorebird:project:[0-9]+$'
+                      description: Project URN containing the service account's positive organization ID.
+                      example: 'urn:shorebird:project:42'
       responses:
         '400':
-          description: Invalid form grant, including an expired or reused refresh token.
+          description: |
+            Invalid form grant, including an expired or reused refresh token.
+            Exchange errors include unsupported_grant_type when disabled,
+            invalid_target for a malformed project audience and invalid_request
+            for malformed input, rejected tokens, replay or failed trust checks.
+        '500':
+          description: Token exchange failed (server_error).
+        '503':
+          description: Required GitHub signing keys unavailable (temporarily_unavailable).
         '200':
           description: JSON login returns a JWT and user metadata. Form grants return OAuth tokens.
           content:
@@ -243,6 +271,14 @@ paths:
                       refresh_token: {type: string}
                       token_type: {type: string}
                       expires_in: {type: integer}
+                  - type: object
+                    additionalProperties: false
+                    required: [access_token, token_type, expires_in, issued_token_type]
+                    properties:
+                      access_token: {type: string, pattern: '^sb_oidc_[0-9a-f]{64}$'}
+                      token_type: {const: Bearer}
+                      expires_in: {const: 900}
+                      issued_token_type: {const: 'urn:ietf:params:oauth:token-type:access_token'}
   /auth/register:
     post:
       operationId: createAuthUser
@@ -2314,7 +2350,7 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      description: Use a login JWT or an opaque sb_api_ key where permitted. Service keys are limited to their organization and current role.
+      description: Use a login JWT, sb_api_ key or sb_oidc_ bearer where permitted. Service credentials are limited to their organization and current role. GitHub ID tokens are accepted only for exchange.
   parameters:
     AppId:
       name: appId
@@ -3277,6 +3313,12 @@ components:
         provider: {const: github}
         repository_owner: {type: string}
         repository_name: {type: string}
-        workflow_path: {type: string}
+        workflow_path:
+          type: string
+          description: Exact path from job_workflow_ref in the same repository as the caller.
+          example: .github/workflows/release.yml
         environment: {type: string}
-        ref_pattern: {type: string}
+        ref_pattern:
+          type: string
+          description: Case-sensitive caller ref, optionally ending in a single prefix wildcard.
+          example: 'refs/tags/v*'

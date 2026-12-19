@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/shorebird-server/internal/auth"
 	"github.com/shorebird-server/internal/db"
@@ -18,6 +19,12 @@ const (
 
 // AuthMiddleware resolves a human or service identity for this request.
 func AuthMiddleware(authService *auth.Service, store db.Store) func(http.Handler) http.Handler {
+	return AuthMiddlewareWithGitHubActions(authService, store, "")
+}
+
+// AuthMiddlewareWithGitHubActions enables exchanged bearers only for the
+// configured public auth audience. An empty audience disables their use.
+func AuthMiddlewareWithGitHubActions(authService *auth.Service, store db.Store, audience string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			invalid := func(err error) {
@@ -27,7 +34,28 @@ func AuthMiddleware(authService *auth.Service, store db.Store) func(http.Handler
 				}
 				http.Error(w, `{"message":"Invalid or expired token"}`, http.StatusUnauthorized)
 			}
-			claims, keyHash, err := authService.ParseBearer(r.Header.Get("Authorization"))
+			serveService := func(principal *db.ServicePrincipal) {
+				ctx := db.WithServiceOrganization(r.Context(), principal.Organization.OrgID)
+				ctx = context.WithValue(ctx, serviceAccountKey, principal)
+				next.ServeHTTP(w, r.WithContext(ctx))
+			}
+			header := r.Header.Get("Authorization")
+			scheme, token, _ := strings.Cut(header, " ")
+			if secret, ok := strings.CutPrefix(token, auth.GitHubActionsTokenPrefix); ok {
+				if audience == "" || !strings.EqualFold(scheme, "Bearer") || len(secret) != 64 ||
+					strings.TrimLeft(secret, "0123456789abcdef") != "" {
+					invalid(nil)
+					return
+				}
+				principal, err := store.UseGitHubActionsToken(r.Context(), auth.TokenHash(token), audience)
+				if err != nil {
+					invalid(err)
+					return
+				}
+				serveService(principal)
+				return
+			}
+			claims, keyHash, err := authService.ParseBearer(header)
 			if err != nil {
 				invalid(nil)
 				return
@@ -39,9 +67,7 @@ func AuthMiddleware(authService *auth.Service, store db.Store) func(http.Handler
 					return
 				}
 				if principal.Service != nil {
-					ctx := db.WithServiceOrganization(r.Context(), principal.Service.Organization.OrgID)
-					ctx = context.WithValue(ctx, serviceAccountKey, principal.Service)
-					next.ServeHTTP(w, r.WithContext(ctx))
+					serveService(principal.Service)
 					return
 				}
 				claims = &auth.Claims{UserID: principal.UserID, PresentedAsKey: true}

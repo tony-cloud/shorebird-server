@@ -76,10 +76,11 @@ type oauthTokenResponse struct {
 // ---- AuthHandler ----
 
 type AuthHandler struct {
-	DB          db.Store
-	AuthService *auth.Service
-	Mailer      *email.Mailer
-	BaseURL     string
+	GitHubActions *auth.GitHubActionsVerifier
+	DB            db.Store
+	AuthService   *auth.Service
+	Mailer        *email.Mailer
+	BaseURL       string
 }
 
 type casdoorProfile struct {
@@ -129,10 +130,18 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	// --- OAuth 2.0 form-encoded ---
 	if strings.HasPrefix(ct, "application/x-www-form-urlencoded") {
 		if err := r.ParseForm(); err != nil {
-			respondError(w, http.StatusBadRequest, "Invalid form data", nil)
+			invalidExchange(w)
 			return
 		}
 		grantType := r.PostForm.Get("grant_type")
+		if grantType == exchangeGrant {
+			h.exchangeGitHubActions(w, r)
+			return
+		}
+		if isExchangeRequest(r) {
+			invalidExchange(w)
+			return
+		}
 
 		switch grantType {
 		case "authorization_code":
