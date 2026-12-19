@@ -3,7 +3,7 @@
 # DEVELOPMENT-ONLY signing key. It builds four signed versions, runs v1 under
 # the supervisor and drives the administrator API:
 #
-#   v1 -> upload v2 (stable ZIP) -> trial -> healthy
+#   v1 -> reject tampered v2 -> upload original v2 (stable ZIP) -> trial -> healthy
 #   manual rollback (password re-authentication) -> v1, v2 quarantined
 #   upload v3 (dev ZIP whose /health fails) -> watchdog rollback -> v1, v3 quarantined
 #   upload v4 -> trial -> healthy
@@ -86,9 +86,9 @@ wait_for() { # DESCRIPTION SECONDS JQ_CONDITION
 request() { # METHOD PATH [CONTENT_TYPE BODY|@FILE] -> prints "STATUS BODY"
   local out="$work/response" code
   if (($# > 2)); then
-    code=$(curl -sS -o "$out" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $token" -H "Content-Type: $3" --data-binary "$4" "$base$2")
+    code=$(curl -sS --max-time 60 -o "$out" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $token" -H "Content-Type: $3" --data-binary "$4" "$base$2")
   else
-    code=$(curl -sS -o "$out" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $token" "$base$2")
+    code=$(curl -sS --max-time 60 -o "$out" -w '%{http_code}' -X "$1" -H "Authorization: Bearer $token" "$base$2")
   fi
   printf '%s %s\n' "$code" "$(cat "$out")"
 }
@@ -107,6 +107,27 @@ curl -fsS -X PATCH -H "Authorization: Bearer $token" -H 'Content-Type: applicati
   -d '{"current_password":"admin123","new_password":"e2e-admin-password"}' "$base/api/v1/users/me/password"
 token=$(curl -fsS -H 'Content-Type: application/json' -d '{"email":"admin@example.com","password":"e2e-admin-password"}' "$base/auth/token" | jq -r .token)
 wait_for "$V1 active under the supervisor" 30 ".mode == \"active\" and .current_version == \"$V1\" and .development_trust == true"
+
+python3 - "$zip2" "$work/tampered.zip" "$asset.manifest.json" <<'PY'
+import sys
+import zipfile
+
+original, tampered, manifest = sys.argv[1:]
+with zipfile.ZipFile(original) as src, zipfile.ZipFile(tampered, "w") as dst:
+    src.getinfo(manifest)
+    for entry in src.infolist():
+        data = src.read(entry)
+        if entry.filename == manifest:
+            # Keep every JSON field valid while changing the signed bytes.
+            data += b" "
+        dst.writestr(entry, data)
+PY
+expect 422 signature_invalid "$(request POST /api/v1/admin/server/update/upload application/zip "@$work/tampered.zip")"
+expect 200 - "$(request GET /api/v1/admin/server/update)"
+jq -e --arg v "$V1" '.mode == "active" and .current_version == $v and .journal_state == null' \
+  "$work/response" >/dev/null || fail "tampered upload changed the active version or journal state"
+[[ ! -e "$install_dir/bin/shorebird-server.update.json" ]] || fail "tampered upload created a journal"
+log "tampered manifest rejected (422 signature_invalid), $V1 still active without a journal"
 
 log "upload $V2 (stable ZIP on the stable channel)"
 expect 202 - "$(request POST /api/v1/admin/server/update/upload application/zip "@$zip2")"

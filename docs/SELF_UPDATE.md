@@ -385,10 +385,13 @@ uploads, which run without a database, are audited in the same place.
   checks, re-authentication and rate limiting, audit content, maintenance
   secret and routes.
 - `scripts/e2e_self_update.sh WORK_DIR` builds four development-signed
-  versions on this host and drives a real supervisor: v1 → upload v2 → trial →
-  healthy → manual rollback (v2 quarantined) → upload a v3 whose `/health`
-  fails → watchdog rollback (v3 quarantined) → upload v4 → healthy → operator
-  stop with no process left.
+  versions and starts v1 under the supervisor. It adds a space to the signed
+  v2 manifest without changing any JSON fields. The upload must return
+  `422 signature_invalid`, leave v1 active and create no update journal.
+  The script then uploads the original v2 ZIP, waits for a healthy trial and
+  rolls back manually. It checks that the watchdog rolls back an unhealthy v3,
+  that both rolled-back versions are quarantined and that v4 becomes healthy.
+  An operator stop must leave no server process running.
 
 ## Differences from the DaliMaster reference
 
