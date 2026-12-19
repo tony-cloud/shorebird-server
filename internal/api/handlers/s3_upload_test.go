@@ -52,6 +52,19 @@ func TestS3MultipartFacadeHTTPMatchesCLIAndEnforcesUploadGrants(t *testing.T) {
 			w.WriteHeader(http.StatusOK)
 			return
 		}
+		if r.Method == http.MethodHead {
+			mu.Lock()
+			body, ok := objects[r.URL.Path]
+			mu.Unlock()
+			if !ok {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+			w.Header().Set("Last-Modified", time.Now().UTC().Format(http.TimeFormat))
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		if r.Method == http.MethodGet {
 			mu.Lock()
 			data, ok := objects[r.URL.Path]

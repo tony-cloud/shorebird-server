@@ -160,7 +160,7 @@ func (db *PgStore) CreateOrganization(ctx context.Context, name, orgType string)
 // GetOrganizationsByUserID returns all organizations a user belongs to.
 func (db *PgStore) GetOrganizationsByUserID(ctx context.Context, userID int) ([]OrgMembershipRow, error) {
 	rows, err := db.query(ctx,
-		`SELECT o.id, o.name, o.type, om.role, o.created_at
+		`SELECT o.id, o.name, o.type, om.role, o.created_at, COALESCE(o.updated_at, o.created_at)
 		 FROM organizations o
 		 JOIN organization_memberships om ON o.id = om.organization_id
 		 WHERE om.user_id = $1
@@ -173,7 +173,7 @@ func (db *PgStore) GetOrganizationsByUserID(ctx context.Context, userID int) ([]
 	var result []OrgMembershipRow
 	for rows.Next() {
 		var r OrgMembershipRow
-		if err := rows.Scan(&r.OrgID, &r.OrgName, &r.OrgType, &r.Role, &r.CreatedAt); err != nil {
+		if err := rows.Scan(&r.OrgID, &r.OrgName, &r.OrgType, &r.Role, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		result = append(result, r)
@@ -237,8 +237,8 @@ func (db *PgStore) CreateApp(ctx context.Context, orgID int, displayName string)
 // GetAppsByOrganization returns all apps for an organization.
 func (db *PgStore) GetAppsByOrganization(ctx context.Context, orgID int) ([]AppRow, error) {
 	rows, err := db.query(ctx,
-		`SELECT id, organization_id, display_name, created_at, updated_at
-		 FROM apps WHERE organization_id = $1 ORDER BY display_name`, orgID)
+		`SELECT id, organization_id, display_name, created_at, updated_at, archived_at, crash_reporting_enabled
+		 FROM apps WHERE organization_id = $1 ORDER BY display_name, id`, orgID)
 	if err != nil {
 		return nil, err
 	}
@@ -247,7 +247,7 @@ func (db *PgStore) GetAppsByOrganization(ctx context.Context, orgID int) ([]AppR
 	var result []AppRow
 	for rows.Next() {
 		var r AppRow
-		if err := rows.Scan(&r.ID, &r.OrganizationID, &r.DisplayName, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.OrganizationID, &r.DisplayName, &r.CreatedAt, &r.UpdatedAt, &r.ArchivedAt, &r.CrashReportingEnabled); err != nil {
 			return nil, err
 		}
 		result = append(result, r)
@@ -259,9 +259,9 @@ func (db *PgStore) GetAppsByOrganization(ctx context.Context, orgID int) ([]AppR
 func (db *PgStore) GetAppByID(ctx context.Context, appID uuid.UUID) (*AppRow, error) {
 	row := &AppRow{}
 	err := db.queryRow(ctx,
-		`SELECT id, organization_id, display_name, created_at, updated_at FROM apps WHERE id = $1`,
+		`SELECT id, organization_id, display_name, created_at, updated_at, archived_at, crash_reporting_enabled FROM apps WHERE id = $1`,
 		appID,
-	).Scan(&row.ID, &row.OrganizationID, &row.DisplayName, &row.CreatedAt, &row.UpdatedAt)
+	).Scan(&row.ID, &row.OrganizationID, &row.DisplayName, &row.CreatedAt, &row.UpdatedAt, &row.ArchivedAt, &row.CrashReportingEnabled)
 	if err != nil {
 		return nil, err
 	}
@@ -291,11 +291,11 @@ func (db *PgStore) UpdateAppOrganization(ctx context.Context, appID uuid.UUID, o
 // GetAppsByUserID returns all apps the user has access to via org memberships.
 func (db *PgStore) GetAppsByUserID(ctx context.Context, userID int) ([]AppRow, error) {
 	rows, err := db.query(ctx,
-		`SELECT DISTINCT a.id, a.organization_id, a.display_name, a.created_at, a.updated_at
+		`SELECT DISTINCT a.id, a.organization_id, a.display_name, a.created_at, a.updated_at, a.archived_at, a.crash_reporting_enabled
 		 FROM apps a
 		 JOIN organization_memberships om ON a.organization_id = om.organization_id
 		 WHERE om.user_id = $1
-		 ORDER BY a.display_name`, userID)
+		 ORDER BY a.display_name, a.id`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +304,7 @@ func (db *PgStore) GetAppsByUserID(ctx context.Context, userID int) ([]AppRow, e
 	var result []AppRow
 	for rows.Next() {
 		var r AppRow
-		if err := rows.Scan(&r.ID, &r.OrganizationID, &r.DisplayName, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.OrganizationID, &r.DisplayName, &r.CreatedAt, &r.UpdatedAt, &r.ArchivedAt, &r.CrashReportingEnabled); err != nil {
 			return nil, err
 		}
 		result = append(result, r)
@@ -464,11 +464,7 @@ func (db *PgStore) CreateReleaseArtifact(ctx context.Context, releaseID int, arc
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	// Serialize registration per release so concurrent uploads cannot replace a trust anchor.
-	var lockedID int
-	if err := tx.QueryRow(ctx, `SELECT id FROM releases WHERE id = $1 FOR UPDATE`, releaseID).Scan(&lockedID); err != nil {
-		return nil, err
-	}
+	// The guard locks the app and release before we compare signing policies.
 	if err := guardReleaseArtifact(ctx, pgSelectionTx{tx}, releaseID, platform, storageKey, mode, keyID); err != nil {
 		return nil, err
 	}
@@ -553,8 +549,8 @@ func (db *PgStore) CreatePatch(ctx context.Context, releaseID int, number int, n
 func (db *PgStore) GetPatchByID(ctx context.Context, patchID int) (*PatchRow, error) {
 	row := &PatchRow{}
 	err := db.queryRow(ctx,
-		`SELECT id, release_id, number, notes, created_at FROM patches WHERE id = $1`, patchID,
-	).Scan(&row.ID, &row.ReleaseID, &row.Number, &row.Notes, &row.CreatedAt)
+		`SELECT id, release_id, number, notes, created_at, platform FROM patches WHERE id = $1`, patchID,
+	).Scan(&row.ID, &row.ReleaseID, &row.Number, &row.Notes, &row.CreatedAt, &row.Platform)
 	if err != nil {
 		return nil, err
 	}
@@ -607,41 +603,20 @@ func (db *PgStore) PromotePatch(ctx context.Context, patchID, channelID int) err
 	return err
 }
 
-// GetLatestPromotedPatch returns the latest patch promoted to a specific channel for a release.
-func (db *PgStore) GetLatestPromotedPatch(ctx context.Context, releaseID, channelID int, arch, platform string) (*PatchWithArtifactRow, error) {
-	row := &PatchWithArtifactRow{}
-	err := db.queryRow(ctx,
-		`SELECT p.id, p.release_id, p.number, p.notes, p.created_at,
-		        pa.hash, pa.storage_key, pa.hash_signature, pa.offline_expires_at
-		 FROM patches p
-		 JOIN patch_channels pc ON p.id = pc.patch_id
-		 JOIN patch_artifacts pa ON p.id = pa.patch_id
-		 WHERE p.release_id = $1 AND pc.channel_id = $2
-		   AND pa.arch = $3 AND pa.platform = $4
-		 AND NOT EXISTS (SELECT 1 FROM rolled_back_patches rb WHERE rb.release_id = p.release_id AND rb.patch_number = p.number) ORDER BY p.number DESC LIMIT 1`,
-		releaseID, channelID, arch, platform,
-	).Scan(&row.ID, &row.ReleaseID, &row.Number, &row.Notes, &row.CreatedAt,
-		&row.Hash, &row.StorageKey, &row.HashSignature, &row.OfflineExpiresAt)
-	if err != nil {
-		return nil, err
-	}
-	return row, nil
-}
-
 // GetPatchByReleaseNumber returns one patch artifact by release patch number.
 func (db *PgStore) GetPatchByReleaseNumber(ctx context.Context, releaseID, patchNumber int, arch, platform string) (*PatchWithArtifactRow, error) {
 	row := &PatchWithArtifactRow{}
 	err := db.queryRow(ctx,
 		`SELECT p.id, p.release_id, p.number, p.notes, p.created_at,
-		        pa.hash, pa.storage_key, pa.hash_signature, pa.offline_expires_at
+		        pa.hash, pa.storage_key, pa.hash_signature, pa.offline_expires_at, pa.size
 		 FROM patches p
 		 JOIN patch_artifacts pa ON p.id = pa.patch_id
 		 WHERE p.release_id = $1 AND p.number = $2
 		   AND pa.arch = $3 AND pa.platform = $4
-		 LIMIT 1`,
+		 ORDER BY pa.id DESC LIMIT 1`,
 		releaseID, patchNumber, arch, platform,
 	).Scan(&row.ID, &row.ReleaseID, &row.Number, &row.Notes, &row.CreatedAt,
-		&row.Hash, &row.StorageKey, &row.HashSignature, &row.OfflineExpiresAt)
+		&row.Hash, &row.StorageKey, &row.HashSignature, &row.OfflineExpiresAt, &row.Size)
 	if err != nil {
 		return nil, err
 	}

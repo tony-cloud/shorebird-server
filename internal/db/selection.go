@@ -280,7 +280,23 @@ func (s *PgStore) CreateReleaseWithProtocol(c context.Context, app uuid.UUID, v,
 	return r, tx.Commit(c)
 }
 
+// The app may have been archived while the multipart request was being read.
+// Lock it before the release so the archive and upload grant serialize.
+func lockArtifactApp(c context.Context, t selectionTx, ownerQuery string, id int) error {
+	var archived bool
+	if err := t.row(c, "UPDATE apps SET id=id WHERE id=("+ownerQuery+") RETURNING archived_at IS NOT NULL", id).Scan(&archived); err != nil {
+		return err
+	}
+	if archived {
+		return ErrAppArchived
+	}
+	return nil
+}
+
 func guardReleaseArtifact(c context.Context, t selectionTx, id int, platform, key string, mode *string, keyID *int) error {
+	if err := lockArtifactApp(c, t, `SELECT app_id FROM releases WHERE id=$1`, id); err != nil {
+		return err
+	}
 	if e := t.exec(c, `UPDATE releases SET id=id WHERE id=$1`, id); e != nil {
 		return e
 	}
@@ -327,12 +343,19 @@ func guardReleaseArtifact(c context.Context, t selectionTx, id int, platform, ke
 	return nil
 }
 func guardPatchArtifact(c context.Context, t selectionTx, patchID int, arch, platform, key string) error {
+	if err := lockArtifactApp(c, t, `SELECT r.app_id FROM releases r JOIN patches p ON p.release_id=r.id WHERE p.id=$1`, patchID); err != nil {
+		return err
+	}
 	if e := t.exec(c, `UPDATE releases SET id=id WHERE id=(SELECT release_id FROM patches WHERE id=$1)`, patchID); e != nil {
 		return e
 	}
 	var releaseID int
-	if e := t.row(c, `SELECT release_id FROM patches WHERE id=$1`, patchID).Scan(&releaseID); e != nil {
+	var expectedPlatform string
+	if e := t.row(c, `SELECT release_id,platform FROM patches WHERE id=$1`, patchID).Scan(&releaseID, &expectedPlatform); e != nil {
 		return e
+	}
+	if expectedPlatform != "" && expectedPlatform != platform {
+		return patchActionError("patch_platform_mismatch")
 	}
 	var protocol int
 	if e := t.row(c, `SELECT selection_protocol FROM releases WHERE id=$1`, releaseID).Scan(&protocol); e != nil {
@@ -343,6 +366,19 @@ func guardPatchArtifact(c context.Context, t selectionTx, patchID int, arch, pla
 	}
 	if protocol == 3 {
 		return ErrSelectionProtocol
+	}
+	if protocol == 1 {
+		// A published patch may gain an architecture on its existing platform.
+		// Replacing a live artifact must never issue another upload grant.
+		var frozen bool
+		if err := t.row(c, `SELECT EXISTS(SELECT 1 FROM patch_channels WHERE patch_id=$1)
+ AND (EXISTS(SELECT 1 FROM patch_artifacts WHERE patch_id=$1 AND platform=$2 AND arch=$3)
+ OR NOT EXISTS(SELECT 1 FROM patch_artifacts WHERE patch_id=$1 AND platform=$2))`, patchID, platform, arch).Scan(&frozen); err != nil {
+			return err
+		}
+		if frozen {
+			return ErrPatchImmutable
+		}
 	}
 	if protocol != 2 {
 		return nil

@@ -63,3 +63,19 @@ func TestRequestLoggingRedactsQueryWithoutChangingSignedDownload(t *testing.T) {
 		}
 	}
 }
+
+func TestRequestLoggingRedactsAssetGrant(t *testing.T) {
+	const grant = "sensitive-grant"
+	const path = "/api/v1/patch-assets/" + grant + "/manifest.json"
+	var logs bytes.Buffer
+	handler := pathOnlyRequestLogger(log.New(&logs, "", 0))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path || r.RequestURI != path {
+			t.Error("logging changed the asset grant")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, path, nil))
+	if strings.Contains(logs.String(), grant) || !strings.Contains(logs.String(), "/api/v1/patch-assets/redacted") {
+		t.Fatalf("asset path was not redacted: %s", logs.String())
+	}
+}

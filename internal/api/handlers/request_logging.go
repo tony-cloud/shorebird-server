@@ -2,13 +2,12 @@ package handlers
 
 import (
 	"net/http"
+	"strings"
 
 	chimw "github.com/go-chi/chi/v5/middleware"
 )
 
-// Signed storage and diagnostic URLs carry bearer grants in their query. Log
-// only the path, including for unknown query fields, while leaving the actual
-// request untouched for signature validation and endpoint behavior.
+// Redact bearer grants on a copy so storage handlers can verify the original URL.
 type pathOnlyLogFormatter struct {
 	chimw.DefaultLogFormatter
 }
@@ -20,6 +19,12 @@ func (f *pathOnlyLogFormatter) NewLogEntry(r *http.Request) chimw.LogEntry {
 	safeURL.ForceQuery = false
 	safeURL.Fragment = ""
 	safeURL.User = nil
+	// Clients append a blob hash to the manifest's base URL. Its path includes
+	// a grant that authorizes access to the whole manifest.
+	if strings.HasPrefix(safeURL.Path, "/api/v1/patch-assets/") {
+		safeURL.Path = "/api/v1/patch-assets/redacted"
+		safeURL.RawPath = ""
+	}
 	safeRequest.URL = &safeURL
 	safeRequest.RequestURI = safeURL.EscapedPath()
 	if safeRequest.RequestURI == "" {

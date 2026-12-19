@@ -48,8 +48,8 @@ func NewRouterWithOptions(authService *authpkg.Service, database db.Store, store
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   []string{"*"},
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-Version"},
-		ExposedHeaders:   []string{"Link"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "Content-Range", "X-Version"},
+		ExposedHeaders:   []string{"Link", "Range"},
 		AllowCredentials: false,
 		MaxAge:           300,
 	}))
@@ -68,7 +68,8 @@ func NewRouterWithOptions(authService *authpkg.Service, database db.Store, store
 	releaseHandler := &ReleaseHandler{V3: opts.V3, DB: database, Storage: store, BaseURL: baseURL, Signing: signingHandler}
 	patchHandler := &PatchHandler{DB: database, Storage: store, Signing: signingHandler}
 	metricsHandler := &MetricsHandler{DB: database}
-	deviceHandler := &DeviceHandler{DB: database, Storage: store, PatchDelivery: patchDelivery, Signing: signingHandler}
+	crashHandler := &CrashHandler{DB: database, Storage: store}
+	deviceHandler := &DeviceHandler{DB: database, BaseURL: baseURL, Storage: store, PatchDelivery: patchDelivery, Signing: signingHandler}
 	diagHandler := newDiagnosticsHandler(baseURL)
 	adminHandler := &AdminHandler{DB: database}
 	storageHandler := NewStorageHandler(store)
@@ -121,29 +122,52 @@ func NewRouterWithOptions(authService *authpkg.Service, database db.Store, store
 		r.Post("/patches/key-challenges", v3.device("challenge-request", (*operation).challenge))
 		r.Post("/patches/key-redemptions", v3.device("redemption-request", (*operation).redeem))
 		r.Post("/patches/events", deviceHandler.PatchEvents)
+		registerBuildTransfers(r, database, store)
 
 		// Authenticated endpoints
 		r.Group(func(r chi.Router) {
 			r.Use(authMw)
+			publish := r.With(requireActiveApp(database))
+			registerBuildAssetsRoutes(r, database, store, signingHandler, baseURL)
+			registerDirectoryRoutes(r, database)
 
 			// Users
+			r.Get("/plan", userHandler.BillingUnavailable)
 			r.Get("/users/me", userHandler.GetCurrentUser)
+			r.Patch("/users/me", userHandler.UpdateCurrentUser)
+			r.Get("/users/me/notification_preferences", userHandler.GetNotificationPreferences)
+			r.Patch("/users/me/notification_preferences", userHandler.UpdateNotificationPreferences)
+			r.Post("/users/me/billing/portal", userHandler.BillingUnavailable)
 			r.Patch("/users/me/password", userHandler.UpdatePassword)
 			r.Post("/users", userHandler.CreateUser)
 
 			// Organizations
 			r.Get("/organizations", orgHandler.GetOrganizations)
 			r.Post("/organizations", orgHandler.CreateOrganization)
+			r.Patch("/organizations/{orgId}", orgHandler.UpdateOrganization)
+			r.Get("/organizations/{orgId}/apps", orgHandler.GetOrganizationApps)
 			r.Get("/organizations/{orgId}/users", orgHandler.ListOrganizationUsers)
 			r.Post("/organizations/{orgId}/users", orgHandler.AddOrganizationUser)
 
 			// Apps
 			r.Get("/apps", appHandler.GetApps)
 			r.Get("/apps/{appId}", appHandler.GetApp)
+			r.Patch("/apps/{appId}", appHandler.UpdateApp)
 			r.Get("/apps/{appId}/signing-key", signingHandler.GetSigningKey)
 			r.Post("/apps", appHandler.CreateApp)
 			r.Delete("/apps/{appId}", appHandler.DeleteApp)
 			r.Patch("/apps/{appId}/transfer", appHandler.TransferApp)
+			r.Post("/apps/{appId}/archive", appHandler.ArchiveApp)
+			r.Post("/apps/{appId}/unarchive", appHandler.UnarchiveApp)
+
+			// Crash reports
+			r.Put("/apps/{appId}/crashes/settings", crashHandler.Settings)
+			r.Post("/apps/{appId}/crashes", crashHandler.Ingest)
+			r.Get("/apps/{appId}/crashes/summary", crashHandler.Summary)
+			r.Get("/apps/{appId}/crashes/groups", crashHandler.Groups)
+			r.Get("/apps/{appId}/crashes/groups/{groupId}", crashHandler.Group)
+
+			// Metrics
 			r.Get("/apps/{appId}/metrics/active-hours", metricsHandler.GetActiveHours)
 			r.Get("/apps/{appId}/metrics/unique-users", metricsHandler.GetUniqueUsers)
 			r.Get("/apps/{appId}/metrics/version-distribution", metricsHandler.GetVersionDistribution)
@@ -155,12 +179,15 @@ func NewRouterWithOptions(authService *authpkg.Service, database db.Store, store
 
 			// Releases
 			r.Get("/apps/{appId}/releases", releaseHandler.GetReleases)
-			r.Post("/apps/{appId}/releases", releaseHandler.CreateRelease)
+			r.Get("/apps/{appId}/releases/{releaseId}", releaseHandler.GetRelease)
+			r.Get("/apps/{appId}/releases/{releaseId}/production", appHandler.GetReleaseProduction)
+			r.Put("/apps/{appId}/releases/{releaseId}/production/{platform}", appHandler.SetReleasePlatformProduction)
+			publish.Post("/apps/{appId}/releases", releaseHandler.CreateRelease)
 			r.Put("/apps/{appId}/releases/{releaseId}/update-authority", v3.editor("authority-put", (*operation).putAuthority))
 			r.Get("/apps/{appId}/releases/{releaseId}/update-authority", v3.editor("authority-get", (*operation).editorAuthority))
-			r.Post("/apps/{appId}/releases/{releaseId}/patches", v3.editor("reserve-request", (*operation).reserve))
-			r.Post("/apps/{appId}/releases/{releaseId}/patches/{patchId}/promote", v3.editor("patch-eligibility-request", (*operation).eligibility))
-			r.Post("/apps/{appId}/patches/{patchId}/artifacts/{artifactId}/finalize", v3.editor("artifact-finalize-request", (*operation).finalize))
+			publish.Post("/apps/{appId}/releases/{releaseId}/patches", v3.editor("reserve-request", (*operation).reserve))
+			publish.Post("/apps/{appId}/releases/{releaseId}/patches/{patchId}/promote", v3.editor("patch-eligibility-request", (*operation).eligibility))
+			publish.Post("/apps/{appId}/patches/{patchId}/artifacts/{artifactId}/finalize", v3.editor("artifact-finalize-request", (*operation).finalize))
 			r.Put("/apps/{appId}/releases/{releaseId}/installation-bindings/{clientIdHash}", v3.editor("binding-request", (*operation).putBinding))
 			r.Patch("/apps/{appId}/releases/{releaseId}", v3.releaseRoute("activation-request", (*operation).activate, releaseHandler.UpdateRelease))
 			r.Delete("/apps/{appId}/releases/{releaseId}", releaseHandler.DeleteRelease)
@@ -170,19 +197,31 @@ func NewRouterWithOptions(authService *authpkg.Service, database db.Store, store
 			r.Put("/apps/{appId}/releases/{releaseId}/variants/{variantId}", v3.releaseRoute("mapping-request", (*operation).mapping, releaseHandler.PutVariant))
 			r.Post("/apps/{appId}/releases/{releaseId}/selections", v3.releaseRoute("assignment-request", (*operation).assign, releaseHandler.AssignSelection))
 			// Release artifacts
-			r.Post("/apps/{appId}/releases/{releaseId}/artifacts", releaseHandler.CreateReleaseArtifact)
+			publish.Post("/apps/{appId}/releases/{releaseId}/artifacts", releaseHandler.CreateReleaseArtifact)
 			r.Get("/apps/{appId}/releases/{releaseId}/artifacts", releaseHandler.GetReleaseArtifacts)
 
+			// Patch groups
+			r.Get("/apps/{appId}/patch-groups", releaseHandler.GetPatchGroups)
+			r.Get("/apps/{appId}/patch-groups/{groupName}", releaseHandler.GetPatchGroup)
+			r.Post("/apps/{appId}/patch-groups/{groupName}/releases", releaseHandler.AddPatchGroupReleases)
+			r.Delete("/apps/{appId}/patch-groups/{groupName}/releases/{releaseId}", releaseHandler.RemovePatchGroupRelease)
+			publish.Post("/apps/{appId}/patch-groups/{groupName}/promote", releaseHandler.PromotePatchGroup)
+			publish.Put("/apps/{appId}/patch-groups/{groupName}/rollout", releaseHandler.SetPatchGroupRollout)
+			r.Post("/apps/{appId}/patch-groups/{groupName}/rollback", releaseHandler.RollbackPatchGroup)
+			r.Post("/apps/{appId}/patch-groups/{groupName}/rollforward", releaseHandler.RollforwardPatchGroup)
+
 			// Patches
-			r.Post("/apps/{appId}/patches", patchHandler.CreatePatch)
+			publish.Post("/apps/{appId}/patches", patchHandler.CreatePatch)
 			r.Patch("/apps/{appId}/patches/{patchId}", patchHandler.UpdatePatch)
+			r.Patch("/apps/{appId}/releases/{releaseId}/patches/{patchId}", patchHandler.UpdatePatch)
+			publish.Put("/apps/{appId}/releases/{releaseId}/patches/{patchId}/rollout", patchHandler.SetPatchRollout)
 
 			// Patch artifacts
-			r.Post("/apps/{appId}/patches/{patchId}/artifacts", v3.releaseRoute("artifact-create-request", (*operation).createArtifact, patchHandler.CreatePatchArtifact))
+			publish.Post("/apps/{appId}/patches/{patchId}/artifacts", v3.releaseRoute("artifact-create-request", (*operation).createArtifact, patchHandler.CreatePatchArtifact))
 
 			// Patch listing and promotion
 			r.Get("/apps/{appId}/releases/{releaseId}/patches", patchHandler.GetPatches)
-			r.Post("/apps/{appId}/patches/promote", patchHandler.PromotePatch)
+			publish.Post("/apps/{appId}/patches/promote", patchHandler.PromotePatch)
 
 			// Rollback
 			r.Post("/apps/{appId}/releases/{releaseId}/patches/{patchId}/rollback", v3.releaseRoute("patch-eligibility-request", (*operation).eligibility, patchHandler.RollbackPatch))

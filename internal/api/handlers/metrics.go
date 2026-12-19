@@ -96,10 +96,11 @@ type patchAdoptionPoint struct {
 }
 
 type patchAdoptionEntry struct {
-	PatchNumber     int                  `json:"patch_number"`
-	TargetPlatforms []string             `json:"target_platforms"`
-	IsRolledBack    bool                 `json:"is_rolled_back"`
-	Series          []patchAdoptionPoint `json:"series"`
+	RolledBackPlatforms []string             `json:"rolled_back_platforms"`
+	PatchNumber         int                  `json:"patch_number"`
+	TargetPlatforms     []string             `json:"target_platforms"`
+	IsRolledBack        bool                 `json:"is_rolled_back"`
+	Series              []patchAdoptionPoint `json:"series"`
 }
 
 type patchAdoptionResponse struct {
@@ -349,15 +350,44 @@ func (h *MetricsHandler) GetPatchAdoption(w http.ResponseWriter, r *http.Request
 	}
 
 	patchPlatforms := map[int]map[string]struct{}{}
-	for _, event := range events {
-		if event.PatchNumber <= 0 {
-			continue
+	rolledPlatforms := map[int]map[string]struct{}{}
+	release, err := h.DB.GetReleaseByAppIDAndVersion(r.Context(), appID, releaseVersion)
+	if err != nil && !db.NoRow(err) {
+		respondError(w, 500, "Failed to load release", nil)
+		return
+	}
+	if release != nil {
+		patches, err := h.DB.ListLifecyclePatches(r.Context(), release.ID)
+		if err != nil {
+			respondError(w, 500, "Failed to load patches", nil)
+			return
 		}
-		if _, ok := patchPlatforms[event.PatchNumber]; !ok {
-			patchPlatforms[event.PatchNumber] = map[string]struct{}{}
-		}
-		if event.Platform != "" {
-			patchPlatforms[event.PatchNumber][event.Platform] = struct{}{}
+		for _, p := range patches {
+			platforms := []string{p.Platform}
+			if p.Platform == "" {
+				platforms = nil
+				artifacts, err := h.DB.GetPatchArtifacts(r.Context(), p.ID)
+				if err != nil {
+					respondError(w, 500, "Failed to load patch artifacts", nil)
+					return
+				}
+				for _, a := range artifacts {
+					platforms = append(platforms, a.Platform)
+				}
+			}
+			for _, platform := range platforms {
+				if platform == "" {
+					continue
+				}
+				if patchPlatforms[p.Number] == nil {
+					patchPlatforms[p.Number] = map[string]struct{}{}
+					rolledPlatforms[p.Number] = map[string]struct{}{}
+				}
+				patchPlatforms[p.Number][platform] = struct{}{}
+				if p.IsRolledBack {
+					rolledPlatforms[p.Number][platform] = struct{}{}
+				}
+			}
 		}
 	}
 	patchNumbers := make([]int, 0, len(patchPlatforms))
@@ -369,14 +399,12 @@ func (h *MetricsHandler) GetPatchAdoption(w http.ResponseWriter, r *http.Request
 	entries := make([]patchAdoptionEntry, 0, len(patchNumbers))
 	for _, patchNumber := range patchNumbers {
 		platforms := sortedKeys(patchPlatforms[patchNumber])
-		if len(platforms) == 0 {
-			platforms = []string{"android", "ios", "linux", "macos", "windows"}
-		}
 		entries = append(entries, patchAdoptionEntry{
-			PatchNumber:     patchNumber,
-			TargetPlatforms: platforms,
-			IsRolledBack:    false,
-			Series:          patchAdoptionSeries(events, metricsRange, granularity, patchNumber, patchPlatforms[patchNumber]),
+			PatchNumber:         patchNumber,
+			TargetPlatforms:     platforms,
+			IsRolledBack:        len(rolledPlatforms[patchNumber]) == len(platforms),
+			RolledBackPlatforms: sortedKeys(rolledPlatforms[patchNumber]),
+			Series:              patchAdoptionSeries(events, metricsRange, granularity, patchNumber, patchPlatforms[patchNumber]),
 		})
 	}
 

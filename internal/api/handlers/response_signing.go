@@ -12,6 +12,7 @@ import (
 )
 
 type signedPatchMetadata struct {
+	AssetManifest *models.PatchAssetManifest      `json:"asset_manifest,omitempty"`
 	Number        int                             `json:"number"`
 	Hash          string                          `json:"hash"`
 	DownloadURL   string                          `json:"download_url"`
@@ -74,7 +75,7 @@ func (h *DeviceHandler) respondPatchCheck(w http.ResponseWriter, r *http.Request
 		PatchAvailable: response.PatchAvailable, RolledBackPatchNumbers: response.RolledBackPatchNumbers,
 	}
 	if response.Patch != nil {
-		payload.Patch = &signedPatchMetadata{Number: response.Patch.Number, Hash: response.Patch.Hash, DownloadURL: response.Patch.DownloadURL, HashSignature: response.Patch.HashSignature, Encryption: response.Patch.Encryption}
+		payload.Patch = &signedPatchMetadata{Number: response.Patch.Number, Hash: response.Patch.Hash, DownloadURL: response.Patch.DownloadURL, HashSignature: response.Patch.HashSignature, Encryption: response.Patch.Encryption, AssetManifest: response.Patch.AssetManifest}
 	}
 	serialized, err := json.Marshal(payload)
 	if err != nil {

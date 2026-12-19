@@ -82,8 +82,15 @@ var _ sql.Scanner = (*ShorebirdTime)(nil)
 // Store is the database abstraction. Both PostgreSQL and SQLite
 // backends implement this interface.
 type Store interface {
- AuthorityStore
+	AuthorityStore
 	SelectionStore
+	AppControlsStore
+	PatchLifecycleStore
+	PatchGroupStore
+	BuildAssetsStore
+	CrashReportingStore
+	AccountStore
+	DirectoryStore
 	Close()
 
 	// --- Users ---
@@ -150,7 +157,6 @@ type Store interface {
 	GetLatestPatchForRelease(ctx context.Context, releaseID int) (*PatchRow, error)
 	GetPatchesByReleaseID(ctx context.Context, releaseID int) ([]PatchWithChannelRow, error)
 	PromotePatch(ctx context.Context, patchID, channelID int) error
-	GetLatestPromotedPatch(ctx context.Context, releaseID, channelID int, arch, platform string) (*PatchWithArtifactRow, error)
 	GetPatchByReleaseNumber(ctx context.Context, releaseID, patchNumber int, arch, platform string) (*PatchWithArtifactRow, error)
 
 	// --- Patch Artifacts ---
@@ -196,6 +202,7 @@ type OrgMembershipRow struct {
 	OrgType   string
 	Role      string
 	CreatedAt ShorebirdTime
+	UpdatedAt ShorebirdTime
 }
 
 // OrganizationUserRow is used for organization member listing.
@@ -212,11 +219,13 @@ type OrganizationUserRow struct {
 
 // AppRow represents an app row.
 type AppRow struct {
-	ID             uuid.UUID
-	OrganizationID int
-	DisplayName    string
-	CreatedAt      ShorebirdTime
-	UpdatedAt      ShorebirdTime
+	ID                    uuid.UUID
+	OrganizationID        int
+	DisplayName           string
+	CreatedAt             ShorebirdTime
+	UpdatedAt             ShorebirdTime
+	ArchivedAt            NullShorebirdTime
+	CrashReportingEnabled bool
 }
 
 // ChannelRow represents a channel row.
@@ -279,6 +288,7 @@ type PatchRow struct {
 	Number    int
 	Notes     *string
 	CreatedAt ShorebirdTime
+	Platform  string
 }
 
 // PatchWithChannelRow includes channel promotion info.
@@ -303,6 +313,7 @@ type PatchWithArtifactRow struct {
 	StorageKey       string
 	HashSignature    *string
 	OfflineExpiresAt NullShorebirdTime
+	Size             int64
 }
 
 // PatchArtifactRow represents a patch artifact row.

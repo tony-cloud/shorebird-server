@@ -16,6 +16,11 @@ tags:
   - name: organizations
   - name: releases
   - name: patches
+  - name: patch-groups
+  - name: builds
+  - name: transfers
+  - name: crashes
+  - name: directory
   - name: devices
   - name: diagnostics
   - name: admin
@@ -331,6 +336,23 @@ paths:
               schema:
                 $ref: '#/components/schemas/PrivateUser'
     patch:
+      operationId: updateCurrentUser
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                display_name: {type: string, minLength: 1, maxLength: 256}
+      responses:
+        '204':
+          description: Display name updated.
+        '501':
+          description: Hosted overage settings are unavailable (billing_unavailable).
+  /api/v1/users/me/password:
+    patch:
       operationId: updateCurrentUserPassword
       tags: [auth]
       requestBody:
@@ -346,7 +368,7 @@ paths:
                 new_password:
                   type: string
       responses:
-        '200':
+        '204':
           description: Password updated.
   /api/v1/users:
     post:
@@ -369,6 +391,10 @@ paths:
     get:
       operationId: getApps
       tags: [apps]
+      parameters:
+        - {name: includeArchived, in: query, schema: {type: boolean, default: false}}
+        - {name: per_page, in: query, schema: {type: integer}}
+        - {name: cursor, in: query, schema: {type: string}}
       responses:
         '200':
           description: Apps visible to the current user.
@@ -411,6 +437,23 @@ paths:
           description: User is outside the app organization.
         '404':
           description: App not found.
+    patch:
+      operationId: updateApp
+      tags: [apps]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string, minLength: 1, maxLength: 256}
+      responses:
+        '204':
+          description: App renamed.
     delete:
       operationId: deleteApp
       tags: [apps]
@@ -529,13 +572,24 @@ paths:
             schema:
               $ref: '#/components/schemas/CreateReleaseRequest'
       responses:
-        '200':
+        '201':
           description: Created release.
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/Release'
+              schema: {$ref: '#/components/schemas/ReleaseResponse'}
   /api/v1/apps/{appId}/releases/{releaseId}:
+    get:
+      operationId: getRelease
+      tags: [releases]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+        - $ref: '#/components/parameters/ReleaseId'
+      responses:
+        '200':
+          description: Release with patch group membership.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleaseResponse'}
     patch:
       operationId: updateRelease
       tags: [releases]
@@ -555,6 +609,8 @@ paths:
           content:
             application/json:
               schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/activation-response'}
+          description: Protocol 3 activation receipt.
+        '204':
           description: Updated release.
     delete:
       operationId: deleteRelease
@@ -686,11 +742,16 @@ paths:
               $ref: '#/components/schemas/CreatePatchRequest'
       responses:
         '200':
+          description: Reused this platform's unfinished patch.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreatePatchResponse'}
+        '201':
           description: Created patch.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Patch'
+                $ref: '#/components/schemas/CreatePatchResponse'
   /api/v1/apps/{appId}/patches/{patchId}:
     patch:
       operationId: updatePatch
@@ -778,8 +839,10 @@ paths:
             schema:
               $ref: '#/components/schemas/PromotePatchRequest'
       responses:
-        '200':
+        '204':
           description: Promoted patch.
+        '304':
+          description: Promotion was already in effect.
   /api/v1/apps/{appId}/releases/{releaseId}/patches/{patchId}/rollback:
     post:
       operationId: rollbackReleasePatch
@@ -795,7 +858,10 @@ paths:
       requestBody:
         content:
           application/json:
-            schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/patch-eligibility-request'}
+            schema:
+              anyOf:
+                - $ref: '#/components/schemas/PatchPlatforms'
+                - $ref: '/api/v1/schemas/selection-v3.json#/$defs/patch-eligibility-request'
       responses:
         '200':
           description: Protocol 3 eligibility receipt.
@@ -825,7 +891,10 @@ paths:
       requestBody:
         content:
           application/json:
-            schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/patch-eligibility-request'}
+            schema:
+              anyOf:
+                - $ref: '#/components/schemas/PatchPlatforms'
+                - $ref: '/api/v1/schemas/selection-v3.json#/$defs/patch-eligibility-request'
       responses:
         '200':
           description: Protocol 3 eligibility receipt.
@@ -856,6 +925,734 @@ paths:
       responses:
         '200':
           description: Rolled back patch.
+  /api/v1/apps/{appId}/archive:
+    post:
+      operationId: archiveApp
+      tags: [apps]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+      responses:
+        '204':
+          description: Publication and patch delivery are paused. Installed patches remain in place.
+  /api/v1/apps/{appId}/unarchive:
+    post:
+      operationId: unarchiveApp
+      tags: [apps]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+      responses:
+        '204':
+          description: Publication and patch delivery are enabled.
+  /api/v1/apps/{appId}/releases/{releaseId}/production:
+    get:
+      operationId: getReleaseProductionForRelease
+      tags: [releases]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+        - $ref: '#/components/parameters/ReleaseId'
+      responses:
+        '200':
+          description: Production settings by platform.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleaseProduction'}
+  /api/v1/apps/{appId}/releases/{releaseId}/production/{platform}:
+    put:
+      operationId: setReleasePlatformProduction
+      tags: [releases]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+        - $ref: '#/components/parameters/ReleaseId'
+        - {name: platform, in: path, required: true, schema: {type: string, enum: [ios, android]}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetReleasePlatformProductionRequest'}
+      responses:
+        '200':
+          description: Updated production setting.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ReleasePlatformProduction'}
+  /api/v1/apps/{appId}/releases/{releaseId}/patches/{patchId}:
+    patch:
+      operationId: updateReleasePatch
+      tags: [patches]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+        - $ref: '#/components/parameters/ReleaseId'
+        - $ref: '#/components/parameters/PatchId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdatePatchRequest'}
+      responses:
+        '204':
+          description: Patch notes updated.
+  /api/v1/apps/{appId}/releases/{releaseId}/patches/{patchId}/rollout:
+    put:
+      operationId: setPatchRollout
+      tags: [patches]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+        - $ref: '#/components/parameters/ReleaseId'
+        - $ref: '#/components/parameters/PatchId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetPatchRolloutRequest'}
+      responses:
+        '204':
+          description: Updated rollout for the selected platforms.
+  /api/v1/apps/{appId}/patch-groups:
+    get:
+      operationId: getPatchGroups
+      tags: [patch-groups]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+        - {name: cursor, in: query, schema: {type: string}}
+        - {name: per_page, in: query, schema: {type: integer, default: 30, maximum: 100}}
+      responses:
+        '200':
+          description: Patch groups with their member releases.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GetPatchGroupsResponse'}
+  /api/v1/apps/{appId}/patch-groups/{groupName}:
+    get:
+      operationId: getPatchGroup
+      tags: [patch-groups]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+        - $ref: '#/components/parameters/GroupName'
+      responses:
+        '200':
+          description: Patch group and member releases.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GetPatchGroupResponse'}
+  /api/v1/apps/{appId}/patch-groups/{groupName}/releases:
+    post:
+      operationId: addPatchGroupReleases
+      tags: [patch-groups]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+        - $ref: '#/components/parameters/GroupName'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AddPatchGroupReleasesRequest'}
+      responses:
+        '200':
+          description: Group after adding the selected releases.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/GetPatchGroupResponse'}
+  /api/v1/apps/{appId}/patch-groups/{groupName}/releases/{releaseId}:
+    delete:
+      operationId: removePatchGroupRelease
+      tags: [patch-groups]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+        - $ref: '#/components/parameters/GroupName'
+        - $ref: '#/components/parameters/ReleaseId'
+      responses:
+        '204':
+          description: Release removed from this group.
+  /api/v1/apps/{appId}/patch-groups/{groupName}/promote:
+    post:
+      operationId: promotePatchGroup
+      tags: [patch-groups]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+        - $ref: '#/components/parameters/GroupName'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PromotePatchGroupRequest'}
+      responses:
+        '200':
+          description: Promoted all eligible group members in one transaction.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PatchGroupResult'}
+  /api/v1/apps/{appId}/patch-groups/{groupName}/rollout:
+    put:
+      operationId: setPatchGroupRollout
+      tags: [patch-groups]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+        - $ref: '#/components/parameters/GroupName'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SetPatchGroupRolloutRequest'}
+      responses:
+        '200':
+          description: Updated the rollout for active group members.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PatchGroupResult'}
+  /api/v1/apps/{appId}/patch-groups/{groupName}/rollback:
+    post:
+      operationId: rollbackPatchGroup
+      tags: [patch-groups]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+        - $ref: '#/components/parameters/GroupName'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PatchPlatforms'}
+      responses:
+        '200':
+          description: Rolled back the selected platforms.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PatchGroupResult'}
+  /api/v1/apps/{appId}/patch-groups/{groupName}/rollforward:
+    post:
+      operationId: rollforwardPatchGroup
+      tags: [patch-groups]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+        - $ref: '#/components/parameters/GroupName'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RollforwardPatchGroupRequest'}
+      responses:
+        '200':
+          description: Restored the selected platforms.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PatchGroupResult'}
+  /api/v1/apps/{appId}/runs:
+    get:
+      operationId: getBuildRuns
+      tags: [builds]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+        - {name: before, in: query, schema: {type: integer, minimum: 1}}
+      responses:
+        '200':
+          description: Build history for this app.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  runs: {type: array, items: {$ref: '#/components/schemas/CreateBuildRunRequest'}}
+    post:
+      operationId: createBuildRun
+      tags: [builds]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateBuildRunRequest'}
+      responses:
+        '201':
+          description: Build run and available debug artifact uploads.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreateBuildRunResponse'}
+  /api/v1/apps/{appId}/runs/{buildRunId}:
+    patch:
+      operationId: updateBuildRun
+      tags: [builds]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+        - {name: buildRunId, in: path, required: true, schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/UpdateBuildRunRequest'}
+      responses:
+        '204':
+          description: Build run linked to a release.
+  /api/v1/apps/{appId}/releases/{releaseId}/symbols:
+    post:
+      operationId: createReleaseSymbols
+      tags: [builds]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+        - $ref: '#/components/parameters/ReleaseId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateSymbolsRequest'}
+      responses:
+        '200':
+          description: Symbol upload grant for a release with crash reporting enabled.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreateSymbolsResponse'}
+  /api/v1/apps/{appId}/patches/{patchId}/symbols:
+    post:
+      operationId: createPatchSymbols
+      tags: [builds]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+        - $ref: '#/components/parameters/PatchId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateSymbolsRequest'}
+      responses:
+        '200':
+          description: Symbol upload grant for a patch with crash reporting enabled.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreateSymbolsResponse'}
+  /api/v1/apps/{appId}/patches/{patchId}/assets/uploads:
+    post:
+      operationId: createPatchAssetUploads
+      tags: [builds]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+        - $ref: '#/components/parameters/PatchId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreatePatchAssetUploadsRequest'}
+      responses:
+        '200':
+          description: Upload grants for missing asset blobs.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CreatePatchAssetUploadsResponse'}
+        '413':
+          description: Asset size exceeds the patch limit (patch_asset_limit_exceeded).
+  /api/v1/apps/{appId}/patches/{patchId}/assets/commit:
+    post:
+      operationId: commitPatchAssetManifest
+      tags: [builds]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+        - $ref: '#/components/parameters/PatchId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CommitPatchAssetManifestRequest'}
+      responses:
+        '200':
+          description: Committed asset manifest after checking the uploaded blobs.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CommitPatchAssetManifestResponse'}
+        '413':
+          description: Asset size exceeds the patch limit (patch_asset_limit_exceeded).
+  /api/v1/build-transfers:
+    put:
+      operationId: uploadBuildTransfer
+      tags: [transfers]
+      security: []
+      parameters:
+        - {name: token, in: query, required: true, schema: {type: string}}
+        - {name: Content-Range, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        '200':
+          description: Stored the object authorized by this grant.
+        '308':
+          description: Upload incomplete. Resume from the byte following the returned range.
+          headers:
+            Range: {schema: {type: string}}
+  /api/v1/patch-assets/{grant}/{file}:
+    get:
+      operationId: downloadPatchAsset
+      tags: [transfers]
+      security: []
+      parameters:
+        - {name: grant, in: path, required: true, schema: {type: string}}
+        - {name: file, in: path, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Manifest or asset blob authorized by this grant.
+  /api/v1/apps/{appId}/crashes/settings:
+    put:
+      operationId: setCrashReporting
+      tags: [crashes]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CrashSettings'}
+      responses:
+        '204':
+          description: Crash reporting preference saved.
+  /api/v1/apps/{appId}/crashes:
+    post:
+      operationId: ingestCrash
+      tags: [crashes]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CrashReport'}
+      responses:
+        '201':
+          description: Crash report recorded.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrashReceipt'}
+  /api/v1/apps/{appId}/crashes/summary:
+    get:
+      operationId: getCrashSummary
+      tags: [crashes]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+        - {name: release_id, in: query, schema: {type: integer}}
+        - {name: platform, in: query, schema: {type: string}}
+        - {name: since, in: query, schema: {type: string, format: date-time}}
+      responses:
+        '200':
+          description: Crash counts for the selected period.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrashSummary'}
+  /api/v1/apps/{appId}/crashes/groups:
+    get:
+      operationId: getCrashGroups
+      tags: [crashes]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+        - {name: release_id, in: query, schema: {type: integer}}
+        - {name: platform, in: query, schema: {type: string}}
+        - {name: patch_number, in: query, schema: {type: integer}}
+        - {name: per_page, in: query, schema: {type: integer}}
+        - {name: cursor, in: query, schema: {type: string}}
+      responses:
+        '200':
+          description: Page of crash groups.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrashGroups'}
+  /api/v1/apps/{appId}/crashes/groups/{groupId}:
+    get:
+      operationId: getCrashGroup
+      tags: [crashes]
+      parameters:
+        - $ref: '#/components/parameters/AppId'
+        - {name: groupId, in: path, required: true, schema: {type: integer}}
+        - {name: events_limit, in: query, schema: {type: integer}}
+      responses:
+        '200':
+          description: Crash group details and stack frames.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CrashDetail'}
+  /api/v1/plan:
+    get:
+      operationId: getPlan
+      tags: [auth]
+      responses:
+        '501':
+          description: Self-hosted billing is unavailable (billing_unavailable).
+  /api/v1/users/me/billing/portal:
+    post:
+      operationId: createBillingPortal
+      tags: [auth]
+      responses:
+        '501':
+          description: Self-hosted billing is unavailable (billing_unavailable).
+  /api/v1/organizations/{orgId}/apps:
+    get:
+      operationId: getOrganizationApps
+      tags: [organizations]
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - {name: includeArchived, in: query, schema: {type: boolean, default: false}}
+        - {name: q, in: query, schema: {type: string}}
+        - {name: platform, in: query, schema: {type: string}}
+        - {name: sort, in: query, schema: {type: string, enum: [updated, created, name]}}
+        - {name: direction, in: query, schema: {type: string, enum: [asc, desc]}}
+        - {name: per_page, in: query, schema: {type: integer}}
+        - {name: cursor, in: query, schema: {type: string}}
+        - {name: page, in: query, schema: {type: integer}}
+      responses:
+        '200':
+          description: Apps visible in this organization.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AppsPage'}
+  /api/v1/users/me/notification_preferences:
+    get:
+      operationId: getNotificationPreferences
+      tags: [auth]
+      responses:
+        '200':
+          description: Saved email preference, enabled by default.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/NotificationPreferencesResponse'}
+    patch:
+      operationId: updateNotificationPreferences
+      tags: [auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/NotificationPreferences'}
+      responses:
+        '204':
+          description: Updated the email preference. This setting does not send notifications.
+  /api/v1/organizations/{orgId}:
+    patch:
+      operationId: updateOrganization
+      tags: [organizations]
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [name], properties: {name: {type: string, minLength: 1}}}
+      responses:
+        '204':
+          description: Organization renamed by an administrator.
+  /api/v1/enterprises:
+    get:
+      operationId: getEnterprises
+      tags: [directory]
+      responses:
+        '200':
+          description: Enterprises where the caller has a membership.
+  /api/v1/enterprises/{enterpriseId}:
+    get:
+      operationId: getEnterprise
+      tags: [directory]
+      parameters:
+        - {name: enterpriseId, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: Enterprise name and domains.
+  /api/v1/enterprises/{enterpriseId}/organizations:
+    get:
+      operationId: getEnterpriseOrganizations
+      tags: [directory]
+      parameters:
+        - {name: enterpriseId, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: Organizations in the enterprise.
+  /api/v1/enterprises/{enterpriseId}/organizations/{orgId}/members:
+    get:
+      operationId: getEnterpriseOrganizationMembers
+      tags: [directory]
+      parameters:
+        - {name: enterpriseId, in: path, required: true, schema: {type: integer}}
+        - $ref: '#/components/parameters/OrgId'
+      responses:
+        '200':
+          description: Users of this enterprise organization.
+  /api/v1/enterprises/{enterpriseId}/members:
+    get:
+      operationId: getEnterpriseMembers
+      tags: [directory]
+      parameters:
+        - {name: enterpriseId, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: Active or removed members.
+  /api/v1/enterprises/{enterpriseId}/guests:
+    get:
+      operationId: getEnterpriseGuests
+      tags: [directory]
+      parameters:
+        - {name: enterpriseId, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: Guest access to this enterprise.
+  /api/v1/enterprises/{enterpriseId}/apps:
+    get:
+      operationId: getEnterpriseApps
+      tags: [directory]
+      parameters:
+        - {name: enterpriseId, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: Apps belonging to enterprise organizations.
+  /api/v1/enterprises/{enterpriseId}/service-accounts:
+    get:
+      operationId: getEnterpriseServiceAccounts
+      tags: [directory]
+      parameters:
+        - {name: enterpriseId, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: Service accounts in this enterprise.
+  /api/v1/enterprises/{enterpriseId}/audit-logs:
+    get:
+      operationId: getEnterpriseAuditLogs
+      tags: [directory]
+      parameters:
+        - {name: enterpriseId, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: Enterprise audit events.
+  /api/v1/enterprises/{enterpriseId}/billing:
+    get:
+      operationId: getEnterpriseBilling
+      tags: [directory]
+      parameters:
+        - {name: enterpriseId, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: Self-hosted enterprise without a hosted billing account.
+  /api/v1/enterprises/{enterpriseId}/billing/organizations:
+    get:
+      operationId: getEnterpriseBillingOrganizations
+      tags: [directory]
+      parameters:
+        - {name: enterpriseId, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: No organizations billed through a hosted account.
+  /api/v1/enterprises/{enterpriseId}/members/{userId}:
+    patch:
+      operationId: updateEnterpriseMember
+      tags: [directory]
+      parameters:
+        - {name: enterpriseId, in: path, required: true, schema: {type: integer}}
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/EnterpriseRoleRequest'}
+      responses:
+        '200':
+          description: Membership role updated by the enterprise owner.
+          content:
+            application/json:
+              schema: {type: object, properties: {user_id: {type: integer}, role: {type: string}}}
+  /api/v1/organizations/{orgId}/service-accounts:
+    get:
+      operationId: getServiceAccounts
+      tags: [directory]
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+      responses:
+        '200':
+          description: Service accounts managed by the organization.
+    post:
+      operationId: createServiceAccount
+      tags: [directory]
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateServiceAccountRequest'}
+      responses:
+        '201':
+          description: Service account created.
+  /api/v1/organizations/{orgId}/service-accounts/{serviceAccountId}:
+    patch:
+      operationId: updateServiceAccount
+      tags: [directory]
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - {name: serviceAccountId, in: path, required: true, schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ServiceAccountRoleRequest'}
+      responses:
+        '200':
+          description: Service account role updated.
+    delete:
+      operationId: deleteServiceAccount
+      tags: [directory]
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - {name: serviceAccountId, in: path, required: true, schema: {type: integer}}
+      responses:
+        '204':
+          description: Service account deleted.
+  /api/v1/organizations/{orgId}/service-accounts/{serviceAccountId}/trust-rules:
+    get:
+      operationId: getServiceAccountTrustRules
+      tags: [directory]
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - {name: serviceAccountId, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: Configured trust rules.
+    post:
+      operationId: createServiceAccountTrustRule
+      tags: [directory]
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - {name: serviceAccountId, in: path, required: true, schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CreateTrustRuleRequest'}
+      responses:
+        '201':
+          description: Trust rule saved.
+  /api/v1/organizations/{orgId}/service-accounts/{serviceAccountId}/trust-rules/{ruleId}:
+    delete:
+      operationId: deleteServiceAccountTrustRule
+      tags: [directory]
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - {name: serviceAccountId, in: path, required: true, schema: {type: integer}}
+        - {name: ruleId, in: path, required: true, schema: {type: integer}}
+      responses:
+        '204':
+          description: Trust rule deleted.
+  /api/v1/organizations/{orgId}/service-accounts/{serviceAccountId}/keys:
+    get:
+      operationId: getServiceAccountKeys
+      tags: [directory]
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - {name: serviceAccountId, in: path, required: true, schema: {type: integer}}
+      responses:
+        '200':
+          description: The self-hosted issuer has no service account keys.
+  /api/v1/organizations/{orgId}/service-accounts/{serviceAccountId}/keys/{keyId}:
+    delete:
+      operationId: revokeServiceAccountKey
+      tags: [directory]
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - {name: serviceAccountId, in: path, required: true, schema: {type: integer}}
+        - {name: keyId, in: path, required: true, schema: {type: integer}}
+      responses:
+        '404':
+          description: Service account key not found.
   /api/v1/organizations:
     get:
       operationId: getOrganizations
@@ -1370,6 +2167,11 @@ components:
       schema:
         type: string
         format: uuid
+    GroupName:
+      name: groupName
+      in: path
+      required: true
+      schema: {type: string}
     OrgId:
       name: orgId
       in: path
@@ -1597,6 +2399,14 @@ components:
           format: uuid
         display_name:
           type: string
+        archived_at: {type: string, format: date-time}
+        crash_reporting_enabled: {type: boolean, default: false}
+    AppsPage:
+      type: object
+      required: [apps]
+      properties:
+        apps: {type: array, items: {$ref: '#/components/schemas/App'}}
+        next_cursor: {type: string}
     CreateAppRequest:
       type: object
       required: [display_name]
@@ -1643,6 +2453,13 @@ components:
               signing_mode:
                 type: string
                 enum: [managed, customer, unsigned]
+        patch_groups: {type: array, items: {type: string}}
+        supports_assets: {type: boolean, default: false}
+    ReleaseResponse:
+      type: object
+      required: [release]
+      properties:
+        release: {$ref: '#/components/schemas/Release'}
     CreateReleaseRequest:
       type: object
       additionalProperties: false
@@ -1656,6 +2473,7 @@ components:
           type: string
         flutter_version:
           type: string
+        patch_groups: {type: array, items: {type: string}}
     UpdateReleaseRequest:
       type: object
       additionalProperties: false
@@ -1663,6 +2481,8 @@ components:
         platform: {type: string}
         status: {type: string, enum: [draft, active, inactive]}
         metadata: {type: object, additionalProperties: true}
+        patch_groups: {type: array, items: {type: string}}
+        notes: {type: string}
         selection_arches:
           type: array
           minItems: 1
@@ -1720,6 +2540,33 @@ components:
           type: integer
         number:
           type: integer
+        platform: {type: string}
+        link_key: {type: string}
+        git_sha: {type: string}
+        git_dirty: {type: boolean}
+        is_rolled_back: {type: boolean}
+        rollout_percentage: {$ref: '#/components/schemas/RolloutPercentage'}
+        rollout_steps: {type: array, items: {$ref: '#/components/schemas/RolloutStep'}}
+        rollout_next_step_at: {type: string, format: date-time}
+        rollout_pause_weekends: {type: boolean}
+        rollout_timezone: {type: string}
+    CreatePatchResponse:
+      type: object
+      required: [id, number, created]
+      properties:
+        id: {type: integer}
+        number: {type: integer}
+        created: {type: boolean}
+        supports_assets: {type: boolean, default: false}
+        link:
+          type: object
+          required: [result]
+          properties:
+            result: {type: string, enum: [none, linked, reused, not_linked]}
+            reason: {type: string}
+            platforms: {type: array, items: {type: string}}
+            link_number: {type: integer}
+            platform_patch_number: {type: integer}
     CreatePatchRequest:
       type: object
       additionalProperties: true
@@ -1727,11 +2574,15 @@ components:
       properties:
         release_id:
           type: integer
-        notes:
-          type: string
+        platform: {type: string}
+        metadata: {type: object}
+        link_key: {type: string, minLength: 1, maxLength: 255}
+        git_sha: {type: string, pattern: '^[0-9a-fA-F]{1,64}$'}
+        git_dirty: {type: boolean}
     UpdatePatchRequest:
       type: object
-      additionalProperties: true
+      properties:
+        notes: {type: [string, 'null']}
     CreatePatchArtifactRequest:
       type: object
       additionalProperties: true
@@ -1755,13 +2606,13 @@ components:
           type: string
           format: date-time
     PromotePatchRequest:
-      type: object
-      required: [patch_id, channel]
-      properties:
-        patch_id:
-          type: integer
-        channel:
-          type: string
+      allOf:
+        - $ref: '#/components/schemas/RolloutOptions'
+        - type: object
+          required: [patch_id, channel_id]
+          properties:
+            patch_id: {type: integer}
+            channel_id: {type: integer}
     PatchCheckRequest:
       type: object
       additionalProperties: true
@@ -1788,6 +2639,7 @@ components:
           type: [integer, 'null']
         client_id:
           type: [string, 'null']
+        supports_assets: {type: boolean, default: false}
         accept_encrypted_patch:
           type: boolean
           description: Required true when per_device_aes_gcm delivery is configured.
@@ -1813,6 +2665,8 @@ components:
           type: boolean
         patch:
           type: [object, 'null']
+          properties:
+            asset_manifest: {$ref: '#/components/schemas/PatchAssetManifest'}
         remove_patch:
           type: [object, 'null']
         rolled_back_patch_numbers:
@@ -1886,3 +2740,336 @@ components:
           properties:
             payload: {type: string, description: Standard padded base64 of the exact signed UTF-8 JSON bytes containing version 2, complete request context, selection, selection_digest and delivery.}
             signature: {type: string, description: Standard padded base64 RSA PKCS1v15 SHA-256 signature over decoded payload bytes.}
+    ReleasePlatformProduction:
+      type: object
+      required: [setting]
+      properties:
+        setting: {type: string, enum: [automatic, production, not_production]}
+        source: {type: string, description: Omitted when there is no production evidence.}
+    SetReleasePlatformProductionRequest:
+      type: object
+      required: [setting]
+      properties:
+        setting: {type: string, enum: [automatic, production, not_production]}
+    ReleaseProduction:
+      type: object
+      properties:
+        ios: {$ref: '#/components/schemas/ReleasePlatformProduction'}
+        android: {$ref: '#/components/schemas/ReleasePlatformProduction'}
+    PatchPlatforms:
+      type: object
+      properties:
+        platforms: {type: array, minItems: 1, uniqueItems: true, items: {type: string}}
+    RolloutPercentage:
+      type: number
+      minimum: 0.01
+      maximum: 100
+      multipleOf: 0.01
+    RolloutStep:
+      type: object
+      required: [percentage]
+      properties:
+        percentage: {$ref: '#/components/schemas/RolloutPercentage'}
+        duration_minutes: {type: integer, minimum: 1, description: Required except on the final step.}
+    RolloutOptions:
+      allOf:
+        - $ref: '#/components/schemas/PatchPlatforms'
+        - type: object
+          not: {required: [rollout_percentage, rollout_steps]}
+          dependentRequired:
+            rollout_timezone: [rollout_steps]
+            rollout_pause_weekends: [rollout_steps]
+          properties:
+            rollout_percentage: {$ref: '#/components/schemas/RolloutPercentage'}
+            rollout_steps:
+              type: array
+              description: Percentages increase strictly and end at 100.
+              minItems: 2
+              maxItems: 10
+              items: {$ref: '#/components/schemas/RolloutStep'}
+            rollout_pause_weekends: {type: boolean}
+            rollout_timezone: {type: string, default: UTC}
+    SetPatchRolloutRequest:
+      allOf:
+        - $ref: '#/components/schemas/RolloutOptions'
+        - oneOf:
+            - required: [rollout_percentage]
+            - required: [rollout_steps]
+    PatchGroup:
+      type: object
+      required: [id, app_id, name, created_at, releases]
+      properties:
+        id: {type: integer}
+        app_id: {type: string, format: uuid}
+        name: {type: string}
+        created_at: {type: string, format: date-time}
+        releases: {type: array, items: {$ref: '#/components/schemas/Release'}}
+    GetPatchGroupsResponse:
+      type: object
+      required: [patch_groups]
+      properties:
+        patch_groups: {type: array, items: {$ref: '#/components/schemas/PatchGroup'}}
+        next_cursor: {type: string}
+    GetPatchGroupResponse:
+      type: object
+      required: [patch_group]
+      properties:
+        patch_group: {$ref: '#/components/schemas/PatchGroup'}
+    AddPatchGroupReleasesRequest:
+      type: object
+      anyOf:
+        - required: [release_ids]
+        - required: [release_versions]
+      properties:
+        release_ids: {type: array, items: {type: integer}}
+        release_versions: {type: array, items: {type: string}}
+    RollforwardPatchGroupRequest:
+      allOf:
+        - $ref: '#/components/schemas/PatchPlatforms'
+        - type: object
+          properties:
+            break_glass_reason: {type: string}
+    PromotePatchGroupRequest:
+      allOf:
+        - $ref: '#/components/schemas/RollforwardPatchGroupRequest'
+        - type: object
+          required: [channel]
+          properties:
+            channel: {type: string}
+            rollout_percentage: {$ref: '#/components/schemas/RolloutPercentage'}
+    SetPatchGroupRolloutRequest:
+      allOf:
+        - $ref: '#/components/schemas/RollforwardPatchGroupRequest'
+        - type: object
+          required: [rollout_percentage]
+          properties:
+            rollout_percentage: {$ref: '#/components/schemas/RolloutPercentage'}
+    PatchGroupResult:
+      type: object
+      required: [patch_ids, release_versions]
+      properties:
+        patch_ids: {type: array, items: {type: integer}}
+        release_versions: {type: array, items: {type: string}}
+        channel: {type: string}
+        is_rolled_back: {type: boolean}
+        rollout_basis_points: {type: integer}
+    CreateBuildRunRequest:
+      type: object
+      required: [run_id, command, platform, outcome, started_at, duration_ms, dry_run]
+      properties:
+        run_id: {type: string}
+        command: {enum: [release, patch]}
+        platform: {type: string}
+        outcome: {enum: [succeeded, failed]}
+        reason: {type: string}
+        started_at: {type: string, format: date-time}
+        duration_ms: {type: integer, minimum: 0}
+        dry_run: {type: boolean}
+        release_id: {type: integer}
+        patch_id: {type: integer}
+        metadata: {type: object}
+        build_flags:
+          type: object
+          required: [dart_define_count, dart_defines]
+          properties:
+            dart_define_count: {type: integer, minimum: 0}
+            dart_defines: {type: object, additionalProperties: {type: string, pattern: '^[0-9a-f]{64}$'}}
+            target: {type: string, pattern: '^[0-9a-f]{64}$'}
+        share_debug_info: {type: boolean}
+        artifacts:
+          type: array
+          maxItems: 1
+          items:
+            type: object
+            required: [kind, size_bytes]
+            properties:
+              kind: {const: debug_bundle}
+              size_bytes: {type: integer, minimum: 1, maximum: 1073741824}
+    UpdateBuildRunRequest:
+      type: object
+      required: [release_id]
+      properties:
+        release_id: {type: integer}
+    CreateBuildRunResponse:
+      type: object
+      required: [id]
+      properties:
+        id: {type: integer}
+        artifact_uploads:
+          type: array
+          items:
+            type: object
+            required: [id, kind, shared_by, upload_url]
+            properties:
+              id: {type: integer}
+              kind: {type: string}
+              shared_by: {type: string}
+              upload_url: {type: string, format: uri}
+    CreateSymbolsRequest:
+      type: object
+      required: [platform, arch, format, compression, size]
+      properties:
+        platform: {type: string}
+        arch: {type: string}
+        format: {const: sbsymbols}
+        compression: {enum: [gzip, zstd]}
+        size: {type: integer, minimum: 1}
+    CreateSymbolsResponse:
+      type: object
+      required: [url, upload_method]
+      properties:
+        url: {type: string, format: uri}
+        upload_method: {type: string}
+    AssetBlob:
+      type: object
+      required: [hash, size]
+      properties:
+        hash: {type: string, pattern: '^[0-9a-f]{64}$'}
+        size: {type: integer, minimum: 0}
+    CreatePatchAssetUploadsRequest:
+      type: object
+      required: [blobs]
+      properties:
+        blobs: {type: array, items: {$ref: '#/components/schemas/AssetBlob'}}
+    CreatePatchAssetUploadsResponse:
+      type: object
+      required: [uploads]
+      properties:
+        uploads:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/CreateSymbolsResponse'
+              - type: object
+                required: [hash]
+                properties:
+                  hash: {type: string}
+    CommitPatchAssetManifestRequest:
+      type: object
+      required: [assets]
+      properties:
+        assets:
+          type: object
+          additionalProperties:
+            allOf:
+              - $ref: '#/components/schemas/AssetBlob'
+              - type: object
+                required: [encoding]
+                properties:
+                  encoding: {const: whole}
+        hash_signature: {type: string}
+    CommitPatchAssetManifestResponse:
+      type: object
+      required: [hash, asset_bytes]
+      properties:
+        hash: {type: string}
+        hash_signature: {type: string}
+        asset_bytes: {type: integer}
+    PatchAssetManifest:
+      type: object
+      required: [manifest_url, blob_base_url, hash]
+      properties:
+        manifest_url: {type: string, format: uri}
+        blob_base_url: {type: string, format: uri}
+        hash: {type: string}
+        hash_signature: {type: string}
+    CrashSettings:
+      type: object
+      required: [crash_reporting_enabled]
+      properties:
+        crash_reporting_enabled: {type: boolean}
+    CrashReport:
+      type: object
+      description: Requires opt-in and an artifact matching the app, release, platform and architecture.
+      required: [release_id, platform, arch, patch_number, raw_frames, occurred_at]
+      properties:
+        release_id: {type: integer}
+        platform: {type: string}
+        arch: {type: string}
+        patch_number: {type: integer, minimum: 0}
+        exception_class_id: {type: integer}
+        signal: {type: integer}
+        occurred_at: {type: string, format: date-time}
+        raw_frames:
+          type: array
+          minItems: 1
+          maxItems: 256
+          items:
+            type: object
+            required: [image_kind, pc_offset]
+            properties:
+              image_kind: {enum: [release, vmcode, engine, host]}
+              pc_offset: {type: integer, minimum: 0, maximum: 4294967295}
+    CrashReceipt:
+      type: object
+      required: [id, group_id]
+      properties:
+        id: {type: integer}
+        group_id: {type: integer}
+    CrashSummary:
+      type: object
+      properties:
+        total_events: {type: integer}
+        group_count: {type: integer}
+        symbolicated_events: {type: integer}
+        launch_count: {type: integer}
+        crash_rate_basis_points: {type: [integer, 'null'], description: Null when no launch telemetry is available.}
+        last_crash_at: {type: [string, 'null'], format: date-time}
+    CrashGroup:
+      type: object
+      properties:
+        id: {type: integer}
+        release_id: {type: integer}
+        release_version: {type: string}
+        platform: {type: string}
+        patch_number: {type: integer}
+        title: {type: string}
+        signature: {type: string}
+        event_count: {type: integer}
+        frames: {type: array, items: {type: object}}
+        first_seen_at: {type: string, format: date-time}
+        last_seen_at: {type: string, format: date-time}
+    CrashGroups:
+      type: object
+      properties:
+        groups: {type: array, items: {$ref: '#/components/schemas/CrashGroup'}}
+        next_cursor: {type: string}
+    CrashDetail:
+      type: object
+      properties:
+        group: {$ref: '#/components/schemas/CrashGroup'}
+        recent_events: {type: array, items: {$ref: '#/components/schemas/CrashReport'}}
+    NotificationPreferences:
+      type: object
+      properties:
+        are_email_notifications_enabled: {type: [boolean, 'null'], default: true}
+    NotificationPreferencesResponse:
+      type: object
+      properties:
+        preferences: {$ref: '#/components/schemas/NotificationPreferences'}
+    EnterpriseRoleRequest:
+      type: object
+      required: [role]
+      properties:
+        role: {enum: [owner, admin, member, billingManager]}
+    ServiceAccountRoleRequest:
+      type: object
+      required: [role]
+      properties:
+        role: {enum: [viewer, developer, appManager, auditor]}
+    CreateServiceAccountRequest:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 64}
+        role: {enum: [viewer, developer, appManager, auditor], default: developer}
+    CreateTrustRuleRequest:
+      type: object
+      required: [provider, repository_owner, repository_name, workflow_path]
+      properties:
+        provider: {const: github}
+        repository_owner: {type: string}
+        repository_name: {type: string}
+        workflow_path: {type: string}
+        environment: {type: string}
+        ref_pattern: {type: string}

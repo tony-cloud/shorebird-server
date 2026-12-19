@@ -15,8 +15,12 @@ func requireAppAccess(w http.ResponseWriter, r *http.Request, store db.Store, ap
 		return nil, false
 	}
 	app, err := store.GetAppByID(r.Context(), appID)
+	if db.NoRow(err) {
+		respondCodedError(w, http.StatusNotFound, "app_not_found", "App not found")
+		return nil, false
+	}
 	if err != nil {
-		respondError(w, http.StatusNotFound, "App not found", nil)
+		respondCodedError(w, http.StatusFailedDependency, "app_lookup_error", "Failed to look up app")
 		return nil, false
 	}
 	if canAccessOrganization(r, store, claims.UserID, app.OrganizationID, manage) {

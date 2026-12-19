@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -56,18 +57,54 @@ func (h *ReleaseHandler) GetReleases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var result []models.Release
-	for _, rel := range releases {
-		statuses, platforms, err := h.releasePlatformDetails(r.Context(), rel.ID)
-		if err != nil {
-			respondError(w, http.StatusInternalServerError, "Failed to fetch release platform details", nil)
-			return
-		}
+	names, err := h.DB.ReleaseGroupNames(r.Context(), appID)
+	if err != nil {
+		respondError(w, 500, "Failed to load patch groups", nil)
+		return
+	}
+	result, err := h.releaseModels(r.Context(), releases, names)
+	if err != nil {
+		respondError(w, 500, "Failed to load release platforms", nil)
+		return
+	}
+	respondJSON(w, http.StatusOK, map[string]any{"releases": result})
+}
 
+func (h *ReleaseHandler) GetRelease(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.selectionAccess(w, r, false)
+	if !ok {
+		return
+	}
+	rel, err := h.DB.GetReleaseByID(r.Context(), id)
+	if err != nil {
+		respondError(w, 404, "Release not found", nil)
+		return
+	}
+	names, err := h.DB.ReleaseGroupNames(r.Context(), rel.AppID)
+	if err != nil {
+		respondError(w, 500, "Failed to load patch groups", nil)
+		return
+	}
+	result, err := h.releaseModels(r.Context(), []db.ReleaseRow{*rel}, names)
+	if err != nil {
+		respondError(w, 500, "Failed to load release platforms", nil)
+		return
+	}
+	respondJSON(w, 200, map[string]any{"release": result[0]})
+}
+
+func (h *ReleaseHandler) releaseModels(ctx context.Context, releases []db.ReleaseRow, groups map[int][]string) ([]models.Release, error) {
+	result := make([]models.Release, 0, len(releases))
+	for _, rel := range releases {
+		statuses, platforms, err := h.releasePlatformDetails(ctx, rel.ID)
+		if err != nil {
+			return nil, err
+		}
 		result = append(result, models.Release{
 			SelectionProtocol: rel.SelectionProtocol,
 			ID:                rel.ID,
 			AppID:             rel.AppID,
+			SupportsAssets:    rel.SelectionProtocol == 1 && supportsAssetPatching(rel.FlutterRevision),
 			Version:           rel.Version,
 			FlutterRevision:   rel.FlutterRevision,
 			FlutterVersion:    rel.FlutterVersion,
@@ -77,13 +114,10 @@ func (h *ReleaseHandler) GetReleases(w http.ResponseWriter, r *http.Request) {
 			Platforms:         platforms,
 			CreatedAt:         rel.CreatedAt.Time,
 			UpdatedAt:         rel.UpdatedAt.Time,
+			PatchGroups:       append([]string{}, groups[rel.ID]...),
 		})
 	}
-	if result == nil {
-		result = []models.Release{}
-	}
-
-	respondJSON(w, http.StatusOK, map[string]interface{}{"releases": result})
+	return result, nil
 }
 
 // CreateRelease handles POST /api/v1/apps/{appId}/releases
@@ -119,19 +153,26 @@ func (h *ReleaseHandler) CreateRelease(w http.ResponseWriter, r *http.Request) {
 		respondError(w, 400, "Invalid release version", nil)
 		return
 	}
-	release, err := h.DB.CreateReleaseWithProtocol(r.Context(), appID, req.Version, req.FlutterRevision, req.FlutterVersion, req.DisplayName, protocol)
+	slices.Sort(req.PatchGroups)
+	req.PatchGroups = slices.Compact(req.PatchGroups)
+	release, err := h.DB.CreateGroupedRelease(r.Context(), db.ReleaseRow{
+		AppID: appID, Version: req.Version, FlutterRevision: req.FlutterRevision, FlutterVersion: req.FlutterVersion,
+		DisplayName: req.DisplayName, SelectionProtocol: protocol,
+	}, req.PatchGroups)
 	if err != nil {
 		if errors.Is(err, db.ErrReleaseReserved) {
 			respondCodedError(w, 409, "release_namespace_reserved", err.Error())
 			return
 		}
-		respondError(w, http.StatusInternalServerError, "Failed to create release", strPtr(err.Error()))
+		patchGroupFailure(w, err)
 		return
 	}
 
 	respondJSON(w, http.StatusCreated, models.CreateReleaseResponse{
 		Release: models.Release{
 			SelectionProtocol: release.SelectionProtocol,
+			SupportsAssets:    release.SelectionProtocol == 1 && supportsAssetPatching(release.FlutterRevision),
+			PatchGroups:       append([]string{}, req.PatchGroups...),
 			ID:                release.ID,
 			AppID:             release.AppID,
 			Version:           release.Version,
@@ -174,13 +215,14 @@ func (h *ReleaseHandler) UpdateRelease(w http.ResponseWriter, r *http.Request) {
 		respondError(w, 400, "Invalid request body", nil)
 		return
 	}
-	release, err := h.DB.GetReleaseByID(r.Context(), releaseID)
-	if err != nil {
-		respondError(w, 404, "Release not found for this app", nil)
+	if (req.Platform == "") != (req.Status == "") || (req.Platform != "" && (!selection.Platform(req.Platform) ||
+		(req.Status != models.ReleaseStatusDraft && req.Status != models.ReleaseStatusActive && req.Status != models.ReleaseStatusInactive))) {
+		respondCodedError(w, 400, "invalid_release_status", "Provide a valid platform and status together")
 		return
 	}
-	if release.SelectionProtocol == 2 {
-		err := h.DB.SelectionTransaction(r.Context(), releaseID, func(s *selection.State, c *db.SelectionCatalog) error {
+	err = h.DB.UpdateGroupedRelease(r.Context(), appID, releaseID, db.ReleaseUpdate{
+		Notes: req.Notes, PatchGroups: req.PatchGroups, Platform: req.Platform, Status: req.Status, Metadata: req.Metadata,
+		PublishSelection: func(s *selection.State, c *db.SelectionCatalog) error {
 			if err := publishSelection(s, c, req.Platform, req.Status, req.SelectionArches); err != nil {
 				return err
 			}
@@ -189,16 +231,10 @@ func (h *ReleaseHandler) UpdateRelease(w http.ResponseWriter, r *http.Request) {
 				c.StatusMetadata[req.Platform] = string(encoded)
 			}
 			return nil
-		})
-		if err != nil {
-			selectionFailure(w, err)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	if err := h.DB.UpdateReleasePlatformStatus(r.Context(), releaseID, req.Platform, req.Status, req.Metadata); err != nil {
-		respondError(w, http.StatusInternalServerError, "Failed to update release", nil)
+		},
+	})
+	if err != nil {
+		patchGroupFailure(w, err)
 		return
 	}
 
@@ -312,6 +348,10 @@ func (h *ReleaseHandler) CreateReleaseArtifact(w http.ResponseWriter, r *http.Re
 
 	artifact, err := h.DB.CreateReleaseArtifact(r.Context(), releaseID, arch, platform, hash, storageKey, size, canSideload, phl, signing)
 	if err != nil {
+		if errors.Is(err, db.ErrAppArchived) {
+			respondCodedError(w, http.StatusForbidden, "app_archived", "App is archived")
+			return
+		}
 		if errors.Is(err, db.ErrSelectionImmutable) {
 			respondCodedError(w, 409, "selection_scope_immutable", err.Error())
 			return

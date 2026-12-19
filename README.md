@@ -4,6 +4,10 @@ A self-hosted replacement for the hosted Shorebird CodePush API server.
 See `../shorebird/OPEN_SOURCE_REPLACEMENTS.md` for the current audit of public upstream
 Shorebird components and the local replacements for hosted Shorebird services.
 
+[Upstream compatibility](docs/UPSTREAM_COMPATIBILITY.md) covers CLI 1.6.159
+workflows, rollout and asset limits, crash imports, and the controls available
+for each release protocol.
+
 ## Quick Start (Zero Dependencies)
 
 By default the server uses **SQLite** + **local filesystem** - no Docker,
@@ -36,8 +40,8 @@ curl -fsSL https://raw.githubusercontent.com/tony-cloud/shorebird-server/main/de
 ```
 
 Downloads and verifies the newest signed release, installs it with its systemd
-unit and creates missing secrets. See `deploy/linux/README.md` and
-`docs/SELF_UPDATE.md`.
+unit and creates missing secrets. See the [Linux installation guide](deploy/linux/README.md)
+and [signed server updates](docs/SELF_UPDATE.md).
 
 ### 3. (Optional) Use PostgreSQL + MinIO
 
@@ -78,6 +82,7 @@ All settings via environment variables. See `.env.example` for the full list.
 | `SMTP_HOST` | *(empty)* | SMTP host for verification/reset emails; empty logs links |
 | `SMTP_PORT` | `587` | SMTP port |
 | `SMTP_FROM` | `shorebird@localhost` | From address for account emails |
+| `SHOREBIRD_ASSET_FLUTTER_REVISIONS` | *(empty)* | Comma-separated Flutter revisions approved for [protocol 1 asset patches](docs/UPSTREAM_COMPATIBILITY.md#asset-patches) |
 | `PATCH_DELIVERY_ENCRYPTION` | `off` | Set to `per_device_aes_gcm` to require encrypted-delivery capability and client identity |
 | `PATCH_SIGNING_MASTER_KEY` | *(empty)* | Base64-encoded 32-byte independent key wrapping managed RSA private keys |
 | `PATCH_DELIVERY_AES_SECRET` | *(empty)* | Server secret used to derive per-device AES-GCM keys |
@@ -304,6 +309,9 @@ base_url: http://your-server.com:8080
 
 ## API Endpoints
 
+The tables below list common routes. The [OpenAPI reference](internal/api/handlers/openapi.yaml)
+is also available on the running server at `/api/v1/openapi.yaml`.
+
 ### Auth (public)
 | Method | Path | Description |
 |--------|------|-------------|
@@ -349,8 +357,8 @@ base_url: http://your-server.com:8080
 | POST | `/api/v1/organizations/{orgId}/users` | Add/update organization user role |
 | **POST** | **`/api/v1/patches/check`** | **Device patch check (public)** |
 | **POST** | **`/api/v1/patches/events`** | **Device patch event (public)** |
-| GET | `/api/v1/diagnostics/gcp_upload` | Speed test (stub) |
-| GET | `/api/v1/diagnostics/gcp_download` | Speed test (stub) |
+| GET | `/api/v1/diagnostics/gcp_upload` | Issue an upload probe URL |
+| GET | `/api/v1/diagnostics/gcp_download` | Issue a download probe URL |
 
 ### Admin: Targeted Device Patching
 | Method | Path | Description |

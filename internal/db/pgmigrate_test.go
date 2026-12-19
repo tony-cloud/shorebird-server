@@ -15,7 +15,7 @@ func TestPostgresMigrationsParse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(migrations) < 5 {
+	if len(migrations) < 15 {
 		t.Fatalf("expected the embedded migrations, got %d", len(migrations))
 	}
 	for i, migration := range migrations {
@@ -102,6 +102,24 @@ func TestPostgresMigrateFreshIdempotentAndUsable(t *testing.T) {
 	created, err := store.EnsureDefaultAdmin(ctx, "admin@example.com", "Admin", "hash")
 	if err != nil || !created {
 		t.Fatalf("EnsureDefaultAdmin on the migrated schema: %v, %v", created, err)
+	}
+	user, err := store.GetUserByEmail(ctx, "admin@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if enabled, err := store.EmailNotificationsEnabled(ctx, user.ID); err != nil || !enabled {
+		t.Fatalf("default email preference = %t, %v", enabled, err)
+	}
+	orgs, err := store.GetOrganizationsByUserID(ctx, user.ID)
+	if err != nil || len(orgs) != 1 || !orgs[0].UpdatedAt.Equal(orgs[0].CreatedAt.Time) {
+		t.Fatalf("initial organization timestamps: %+v, %v", orgs, err)
+	}
+	if err := store.RenameOrganization(ctx, user.ID, orgs[0].OrgID, "Renamed"); err != nil {
+		t.Fatal(err)
+	}
+	orgs, err = store.GetOrganizationsByUserID(ctx, user.ID)
+	if err != nil || len(orgs) != 1 || orgs[0].OrgName != "Renamed" || orgs[0].UpdatedAt.IsZero() {
+		t.Fatalf("renamed organization: %+v, %v", orgs, err)
 	}
 }
 

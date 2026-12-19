@@ -3,6 +3,7 @@ package handlers
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -15,6 +16,7 @@ import (
 
 // DeviceHandler handles device-facing API endpoints (no auth required).
 type DeviceHandler struct {
+	BaseURL       string
 	DB            db.Store
 	Storage       storage.Store
 	PatchDelivery PatchDeliveryConfig
@@ -55,7 +57,7 @@ func (h *DeviceHandler) PatchCheck(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Verify app exists
-	_, err = h.DB.GetAppByID(r.Context(), appID)
+	app, err := h.DB.GetAppByID(r.Context(), appID)
 	if err != nil {
 		respondError(w, http.StatusNotFound, "App not found", nil)
 		return
@@ -81,6 +83,18 @@ func (h *DeviceHandler) PatchCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if app.ArchivedAt.Valid {
+		if req.SelectionProtocol == 2 {
+			respondCodedError(w, http.StatusForbidden, "app_archived", "App is archived")
+			return
+		}
+		if release.SelectionProtocol >= 2 {
+			selectionFailure(w, conflict("selection_protocol_mismatch"))
+			return
+		}
+		h.respondNoPatch(w, r, req, release.ID, nil, nil)
+		return
+	}
 	if req.SelectionProtocol == 2 {
 		h.selectionCheck(w, r, req, release.ID)
 		return
@@ -89,65 +103,58 @@ func (h *DeviceHandler) PatchCheck(w http.ResponseWriter, r *http.Request) {
 		selectionFailure(w, conflict("selection_protocol_mismatch"))
 		return
 	}
-	// Get rolled back patches
-	rolledBack, err := h.DB.GetRolledBackPatchNumbers(r.Context(), release.ID)
-	if err != nil {
-		respondError(w, http.StatusInternalServerError, "Failed to fetch rollback state", nil)
-		return
-	}
-	currentPatchNumber := requestPatchNumber(req)
-	potentialRemoval := h.expiredInstalledPatchRemoval(r, release.ID, currentPatchNumber, req.Arch, req.Platform, time.Now().UTC())
-
-	// Find the channel (default to "stable")
 	channelName := req.Channel
 	if channelName == "" {
 		channelName = "stable"
 	}
-
-	channel, err := h.DB.GetChannelByAppIDAndName(r.Context(), appID, channelName)
+	var client string
+	if req.ClientID != nil && strings.TrimSpace(*req.ClientID) != "" {
+		client = *req.ClientID
+	}
+	candidates, rolledBack, err := h.DB.DevicePatchCandidates(r.Context(), appID, release.ID, channelName, req.Arch, req.Platform, client)
+	if errors.Is(err, db.ErrAppArchived) {
+		h.respondNoPatch(w, r, req, release.ID, nil, nil)
+		return
+	}
 	if err != nil {
-		// Channel not found, no patch available
-		h.respondNoPatch(w, r, req, release.ID, rolledBack, potentialRemoval)
+		respondError(w, http.StatusInternalServerError, "Failed to check patch availability", nil)
 		return
 	}
-
-	// Find the latest promoted patch for this release+channel
-	patch, err := h.DB.GetLatestPromotedPatch(r.Context(), release.ID, channel.ID, req.Arch, req.Platform)
-	if err != nil {
-		// No patch available
-		h.respondNoPatch(w, r, req, release.ID, rolledBack, potentialRemoval)
-		return
-	}
-	if patchExpired(patch, time.Now().UTC()) {
-		h.respondNoPatch(w, r, req, release.ID, rolledBack, potentialRemoval)
-		return
-	}
-
-	// If the device already has this or a newer patch, no update needed
-	if req.CurrentPatchNumber != nil && *req.CurrentPatchNumber >= patch.Number {
-		h.respondNoPatch(w, r, req, release.ID, rolledBack, potentialRemoval)
-		return
-	}
-
-	// Also check legacy patch_number field
-	if req.PatchNumber != nil && *req.PatchNumber >= patch.Number {
-		h.respondNoPatch(w, r, req, release.ID, rolledBack, potentialRemoval)
-		return
-	}
-
-	// Check if this patch has targeted device restrictions
-	if req.ClientID != nil {
-		hasTargets, err := h.DB.HasTargetDevices(r.Context(), patch.ID)
-		if err == nil && hasTargets {
-			isTargeted, err := h.DB.IsPatchTargetedToDevice(r.Context(), patch.ID, *req.ClientID)
-			if err != nil || !isTargeted {
-				// Patch is restricted but this device is not in the allowlist
-				h.respondNoPatch(w, r, req, release.ID, rolledBack, potentialRemoval)
-				return
-			}
+	currentPatchNumber := requestPatchNumber(req)
+	potentialRemoval := h.expiredInstalledPatchRemoval(r, release.ID, currentPatchNumber, req.Arch, req.Platform, time.Now().UTC())
+	// An incomplete supplemental architecture must not hide a previous offer.
+	var patch *db.PatchWithArtifactRow
+	for i := range candidates {
+		p := &candidates[i]
+		if req.CurrentPatchNumber != nil && *req.CurrentPatchNumber >= p.Number || req.PatchNumber != nil && *req.PatchNumber >= p.Number {
+			break
+		}
+		if patchExpired(p, time.Now().UTC()) {
+			break
+		}
+		complete, e := storage.PatchObjectComplete(r.Context(), h.Storage, p.StorageKey, p.Size)
+		if e != nil {
+			respondError(w, http.StatusServiceUnavailable, "Patch storage is unavailable", nil)
+			return
+		}
+		if complete {
+			patch = p
+			break
 		}
 	}
-
+	if patch == nil {
+		h.respondNoPatch(w, r, req, release.ID, rolledBack, potentialRemoval)
+		return
+	}
+	manifest, allowed, err := h.deviceAssets(r, req, appID, patch)
+	if err != nil {
+		respondError(w, http.StatusServiceUnavailable, "Patch assets are unavailable", nil)
+		return
+	}
+	if !allowed {
+		h.respondNoPatch(w, r, req, release.ID, rolledBack, potentialRemoval)
+		return
+	}
 	delivery, err := h.maybeEncryptedPatchDelivery(r.Context(), appID, release.ID, req, patch)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "Failed to prepare patch download", nil)
@@ -158,6 +165,7 @@ func (h *DeviceHandler) PatchCheck(w http.ResponseWriter, r *http.Request) {
 		PatchAvailable: true,
 		Patch: &models.PatchCheckMetadata{
 			Number:           patch.Number,
+			AssetManifest:    manifest,
 			DownloadURL:      delivery.downloadURL,
 			Hash:             patch.Hash,
 			HashSignature:    patch.HashSignature,

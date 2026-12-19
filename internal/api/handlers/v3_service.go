@@ -92,7 +92,7 @@ func v3Error(w http.ResponseWriter, err error) {
 			status = 400
 		case "key_unavailable", "storage_unavailable":
 			status = 503
-		case "entitlement_denied", "challenge_invalid", "trust_development", "signer_role", "signer_revoked":
+		case "app_archived", "entitlement_denied", "challenge_invalid", "trust_development", "signer_role", "signer_revoked":
 			status = 403
 		default:
 			status = 409
@@ -109,6 +109,7 @@ type operation struct {
 	r                *http.Request
 	release          *db.ReleaseRow
 	principal, route string
+	requireActive    bool
 	body             obj
 	app              V3AppConfig
 	cfg              V3ReleaseConfig
@@ -129,6 +130,13 @@ func (o *operation) tx(f func(*db.AuthorityTx)) {
 	stop(o.svc.db.AuthorityTransaction(o.r.Context(), o.release.ID, func(tx *db.AuthorityTx) error {
 		return guarded(func() {
 			need(tx.Release.AppID == o.release.AppID && tx.Release.Version == o.release.Version, "scope_mismatch")
+			if o.requireActive {
+				// Check again on the final transaction after external key or
+				// storage work, before issuing a grant or delivering a key.
+				var archived bool
+				stop(tx.Row(`SELECT archived_at IS NOT NULL FROM apps WHERE id=$1`, o.release.AppID.String()).Scan(&archived))
+				need(!archived, "app_archived")
+			}
 			f(tx)
 		})
 	}))
@@ -234,6 +242,14 @@ func (s *v3Service) editor(kind string, fn func(*operation) obj) http.HandlerFun
 				}
 				op.body = reqBody(r, kind, limit)
 			}
+			switch kind {
+			case "reserve-request", "artifact-create-request", "artifact-finalize-request":
+				op.requireActive = true
+			case "activation-request":
+				op.requireActive = op.body["status"] == "active"
+			case "patch-eligibility-request":
+				op.requireActive = op.body["action"] != "rollback"
+			}
 			response = fn(op)
 		})
 		w.Header().Set("Cache-Control", "no-store")
@@ -262,6 +278,7 @@ func (s *v3Service) device(kind string, fn func(*operation) obj) http.HandlerFun
 			id := get(uuid.Parse(scope["app_id"].(string)))
 			rel := get(s.db.GetReleaseByAppIDAndVersion(r.Context(), id, scope["release_version"].(string)))
 			op := s.op(r, rel)
+			op.requireActive = kind != "authority-request"
 			op.body = b
 			result = fn(op)
 		})

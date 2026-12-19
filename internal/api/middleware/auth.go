@@ -50,7 +50,9 @@ func AuthMiddleware(authService *auth.Service, store db.Store) func(http.Handler
 				http.Error(w, `{"message":"Email verification required"}`, http.StatusForbidden)
 				return
 			}
-			if user.MustChangePassword && r.URL.Path != "/api/v1/users/me" && r.URL.Path != "/api/v1/users/me/password" {
+			readProfile := r.Method == http.MethodGet && r.URL.Path == "/api/v1/users/me"
+			changePassword := r.Method == http.MethodPatch && r.URL.Path == "/api/v1/users/me/password"
+			if user.MustChangePassword && !readProfile && !changePassword {
 				http.Error(w, `{"message":"Password change required"}`, http.StatusForbidden)
 				return
 			}

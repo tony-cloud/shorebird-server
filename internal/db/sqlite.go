@@ -137,7 +137,7 @@ func (s *SqliteStore) CreateOrganization(ctx context.Context, name, orgType stri
 }
 func (s *SqliteStore) GetOrganizationsByUserID(ctx context.Context, userID int) ([]OrgMembershipRow, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT o.id, o.name, o.type, om.role, o.created_at FROM organizations o JOIN organization_memberships om ON o.id = om.organization_id WHERE om.user_id = ? ORDER BY o.name`, userID)
+		`SELECT o.id, o.name, o.type, om.role, o.created_at, COALESCE(o.updated_at, o.created_at) FROM organizations o JOIN organization_memberships om ON o.id = om.organization_id WHERE om.user_id = ? ORDER BY o.name`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +145,7 @@ func (s *SqliteStore) GetOrganizationsByUserID(ctx context.Context, userID int) 
 	var result []OrgMembershipRow
 	for rows.Next() {
 		var r OrgMembershipRow
-		if err := rows.Scan(&r.OrgID, &r.OrgName, &r.OrgType, &r.Role, &r.CreatedAt); err != nil {
+		if err := rows.Scan(&r.OrgID, &r.OrgName, &r.OrgType, &r.Role, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		result = append(result, r)
@@ -244,7 +244,7 @@ func (s *SqliteStore) CreateApp(ctx context.Context, orgID int, displayName stri
 	return &AppRow{ID: uid, OrganizationID: orgID, DisplayName: displayName, CreatedAt: ShorebirdTime{Time: t}, UpdatedAt: ShorebirdTime{Time: t}}, nil
 }
 func (s *SqliteStore) GetAppsByOrganization(ctx context.Context, orgID int) ([]AppRow, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, organization_id, display_name, created_at, updated_at FROM apps WHERE organization_id = ? ORDER BY display_name`, orgID)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, organization_id, display_name, created_at, updated_at, archived_at, crash_reporting_enabled FROM apps WHERE organization_id = ? ORDER BY display_name, id`, orgID)
 	if err != nil {
 		return nil, err
 	}
@@ -254,8 +254,8 @@ func (s *SqliteStore) GetAppsByOrganization(ctx context.Context, orgID int) ([]A
 func (s *SqliteStore) GetAppByID(ctx context.Context, appID uuid.UUID) (*AppRow, error) {
 	r := &AppRow{}
 	var idStr string
-	err := s.db.QueryRowContext(ctx, `SELECT id, organization_id, display_name, created_at, updated_at FROM apps WHERE id = ?`, appID.String()).
-		Scan(&idStr, &r.OrganizationID, &r.DisplayName, &r.CreatedAt, &r.UpdatedAt)
+	err := s.db.QueryRowContext(ctx, `SELECT id, organization_id, display_name, created_at, updated_at, archived_at, crash_reporting_enabled FROM apps WHERE id = ?`, appID.String()).
+		Scan(&idStr, &r.OrganizationID, &r.DisplayName, &r.CreatedAt, &r.UpdatedAt, &r.ArchivedAt, &r.CrashReportingEnabled)
 	if err != nil {
 		return nil, err
 	}
@@ -278,7 +278,7 @@ func (s *SqliteStore) UpdateAppOrganization(ctx context.Context, appID uuid.UUID
 	return err
 }
 func (s *SqliteStore) GetAppsByUserID(ctx context.Context, userID int) ([]AppRow, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT a.id, a.organization_id, a.display_name, a.created_at, a.updated_at FROM apps a JOIN organization_memberships om ON a.organization_id = om.organization_id WHERE om.user_id = ? ORDER BY a.display_name`, userID)
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT a.id, a.organization_id, a.display_name, a.created_at, a.updated_at, a.archived_at, a.crash_reporting_enabled FROM apps a JOIN organization_memberships om ON a.organization_id = om.organization_id WHERE om.user_id = ? ORDER BY a.display_name, a.id`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -290,7 +290,7 @@ func scanApps(rows *sql.Rows) ([]AppRow, error) {
 	for rows.Next() {
 		var r AppRow
 		var idStr string
-		if err := rows.Scan(&idStr, &r.OrganizationID, &r.DisplayName, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		if err := rows.Scan(&idStr, &r.OrganizationID, &r.DisplayName, &r.CreatedAt, &r.UpdatedAt, &r.ArchivedAt, &r.CrashReportingEnabled); err != nil {
 			return nil, err
 		}
 		r.ID, _ = uuid.Parse(idStr)
@@ -482,7 +482,7 @@ func (s *SqliteStore) CreatePatch(ctx context.Context, releaseID int, number int
 }
 func (s *SqliteStore) GetPatchByID(ctx context.Context, patchID int) (*PatchRow, error) {
 	r := &PatchRow{}
-	err := s.db.QueryRowContext(ctx, `SELECT id, release_id, number, notes, created_at FROM patches WHERE id = ?`, patchID).Scan(&r.ID, &r.ReleaseID, &r.Number, &r.Notes, &r.CreatedAt)
+	err := s.db.QueryRowContext(ctx, `SELECT id, release_id, number, notes, created_at, platform FROM patches WHERE id = ?`, patchID).Scan(&r.ID, &r.ReleaseID, &r.Number, &r.Notes, &r.CreatedAt, &r.Platform)
 	if err != nil {
 		return nil, err
 	}
@@ -516,18 +516,9 @@ func (s *SqliteStore) PromotePatch(ctx context.Context, patchID, channelID int) 
 	_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO patch_channels (patch_id, channel_id) VALUES (?, ?)`, patchID, channelID)
 	return err
 }
-func (s *SqliteStore) GetLatestPromotedPatch(ctx context.Context, releaseID, channelID int, arch, platform string) (*PatchWithArtifactRow, error) {
-	r := &PatchWithArtifactRow{}
-	err := s.db.QueryRowContext(ctx, `SELECT p.id, p.release_id, p.number, p.notes, p.created_at, pa.hash, pa.storage_key, pa.hash_signature, pa.offline_expires_at FROM patches p JOIN patch_channels pc ON p.id = pc.patch_id JOIN patch_artifacts pa ON p.id = pa.patch_id WHERE p.release_id = ? AND pc.channel_id = ? AND pa.arch = ? AND pa.platform = ? AND NOT EXISTS (SELECT 1 FROM rolled_back_patches rb WHERE rb.release_id = p.release_id AND rb.patch_number = p.number) ORDER BY p.number DESC LIMIT 1`, releaseID, channelID, arch, platform).Scan(&r.ID, &r.ReleaseID, &r.Number, &r.Notes, &r.CreatedAt, &r.Hash, &r.StorageKey, &r.HashSignature, &r.OfflineExpiresAt)
-	if err != nil {
-		return nil, err
-	}
-	return r, nil
-}
-
 func (s *SqliteStore) GetPatchByReleaseNumber(ctx context.Context, releaseID, patchNumber int, arch, platform string) (*PatchWithArtifactRow, error) {
 	r := &PatchWithArtifactRow{}
-	err := s.db.QueryRowContext(ctx, `SELECT p.id, p.release_id, p.number, p.notes, p.created_at, pa.hash, pa.storage_key, pa.hash_signature, pa.offline_expires_at FROM patches p JOIN patch_artifacts pa ON p.id = pa.patch_id WHERE p.release_id = ? AND p.number = ? AND pa.arch = ? AND pa.platform = ? LIMIT 1`, releaseID, patchNumber, arch, platform).Scan(&r.ID, &r.ReleaseID, &r.Number, &r.Notes, &r.CreatedAt, &r.Hash, &r.StorageKey, &r.HashSignature, &r.OfflineExpiresAt)
+	err := s.db.QueryRowContext(ctx, `SELECT p.id, p.release_id, p.number, p.notes, p.created_at, pa.hash, pa.storage_key, pa.hash_signature, pa.offline_expires_at, pa.size FROM patches p JOIN patch_artifacts pa ON p.id = pa.patch_id WHERE p.release_id = ? AND p.number = ? AND pa.arch = ? AND pa.platform = ? ORDER BY pa.id DESC LIMIT 1`, releaseID, patchNumber, arch, platform).Scan(&r.ID, &r.ReleaseID, &r.Number, &r.Notes, &r.CreatedAt, &r.Hash, &r.StorageKey, &r.HashSignature, &r.OfflineExpiresAt, &r.Size)
 	if err != nil {
 		return nil, err
 	}
@@ -750,7 +741,21 @@ func (s *SqliteStore) migrate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return s.migrateV3(ctx)
+	for _, migrate := range []func(context.Context) error{
+		s.migrateV3,
+		s.migrateAppControls,
+		s.migratePatchLifecycle,
+		s.migratePatchGroups,
+		s.migrateBuildAssets,
+		s.migrateCrashReporting,
+		s.migrateDirectory,
+		s.migrateAccounts,
+	} {
+		if err := migrate(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *SqliteStore) GetPatchArtifacts(ctx context.Context, patchID int) ([]PatchArtifactRow, error) {

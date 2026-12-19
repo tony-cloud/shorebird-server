@@ -169,7 +169,7 @@ func (f *patchCheckFixture) createPatch(t *testing.T, number int, offlineExpires
 		t.Fatal(err)
 	}
 	expires := offlineExpiresAt.UTC()
-	if _, err := f.db.CreatePatchArtifact(ctx, patch.ID, testArch, testPlatform, hash, storageKey, 128, nil, nil, &expires); err != nil {
+	if _, err := f.db.CreatePatchArtifact(ctx, patch.ID, testArch, testPlatform, hash, storageKey, int64(len(patchBytes)), nil, nil, &expires); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.db.PromotePatch(ctx, patch.ID, f.channelID); err != nil {
@@ -382,7 +382,7 @@ func TestEncryptedDeliveryBindsActualTransportAndRepairsInconsistentCache(t *tes
 			firstCiphertext := fixture.readObject(t, firstMeta.CacheKey)
 			// A publisher can produce different compressed/diff transport bytes for the
 			// same final installed binary. Reupload without changing its registered hash.
-			secondTransport := []byte("different compressed transport for the same final installed artifact")
+			secondTransport := []byte("patch-1-othercode")
 			key := storage.GeneratePatchStorageKey(fixture.appID.String(), fixture.releaseID, 1, testPlatform, testArch, "dlc.vmcode")
 			if err := fixture.storage.UploadObject(context.Background(), key, bytes.NewReader(secondTransport), int64(len(secondTransport)), "application/octet-stream", false); err != nil {
 				t.Fatal(err)

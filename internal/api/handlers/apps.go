@@ -1,13 +1,15 @@
 package handlers
 
 import (
+	"maps"
 	"net/http"
-	"strconv"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/shorebird-server/internal/api/middleware"
-	"github.com/shorebird-server/internal/auth"
 	"github.com/shorebird-server/internal/db"
 	"github.com/shorebird-server/internal/models"
 )
@@ -22,107 +24,6 @@ func intPtr(i int) *int {
 	return &i
 }
 
-// UserHandler handles user-related API endpoints.
-type UserHandler struct {
-	DB      db.Store
-	BaseURL string
-}
-
-// GetCurrentUser handles GET /api/v1/users/me
-func (h *UserHandler) GetCurrentUser(w http.ResponseWriter, r *http.Request) {
-	claims := middleware.GetClaims(r)
-	if claims == nil {
-		respondError(w, http.StatusUnauthorized, "Unauthorized", nil)
-		return
-	}
-
-	user, err := h.DB.GetUserByID(r.Context(), claims.UserID)
-	if err != nil {
-		respondError(w, http.StatusNotFound, "User not found", nil)
-		return
-	}
-
-	respondJSON(w, http.StatusOK, map[string]interface{}{
-		"id":                      user.ID,
-		"email":                   user.Email,
-		"display_name":            user.Name,
-		"email_verified":          user.EmailVerified,
-		"is_admin":                user.IsAdmin,
-		"must_change_password":    user.MustChangePassword,
-		"jwt_issuer":              strings.TrimRight(h.BaseURL, "/") + "/auth",
-		"has_active_subscription": true,
-		"stripe_customer_id":      nil,
-		"patch_overage_limit":     nil,
-	})
-}
-
-// UpdatePassword handles PATCH /api/v1/users/me/password
-func (h *UserHandler) UpdatePassword(w http.ResponseWriter, r *http.Request) {
-	claims := middleware.GetClaims(r)
-	if claims == nil {
-		respondError(w, http.StatusUnauthorized, "Unauthorized", nil)
-		return
-	}
-	var req struct {
-		CurrentPassword string `json:"current_password"`
-		NewPassword     string `json:"new_password"`
-	}
-	if err := decodeJSON(r, &req); err != nil {
-		respondError(w, http.StatusBadRequest, "Invalid request body", nil)
-		return
-	}
-	user, err := h.DB.GetUserByID(r.Context(), claims.UserID)
-	if err != nil {
-		respondError(w, http.StatusNotFound, "User not found", nil)
-		return
-	}
-	if !user.MustChangePassword && auth.CheckPassword(user.PasswordHash, req.CurrentPassword) != nil {
-		respondError(w, http.StatusUnauthorized, "Current password is incorrect", nil)
-		return
-	}
-	hash, err := auth.HashPassword(req.NewPassword)
-	if err != nil {
-		respondError(w, http.StatusInternalServerError, "Failed to hash password", nil)
-		return
-	}
-	if err := h.DB.UpdateUserPassword(r.Context(), user.ID, hash); err != nil {
-		respondError(w, http.StatusInternalServerError, "Failed to update password", nil)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// CreateUser handles POST /api/v1/users
-func (h *UserHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
-	claims := middleware.GetClaims(r)
-	if claims == nil {
-		respondError(w, http.StatusUnauthorized, "Unauthorized", nil)
-		return
-	}
-
-	var req models.CreateUserRequest
-	if err := decodeJSON(r, &req); err != nil {
-		respondError(w, http.StatusBadRequest, "Invalid request body", nil)
-		return
-	}
-
-	// In the Shorebird protocol, user creation during login flow
-	// is handled by the auth server. For API completeness, this
-	// endpoint updates the user's name if they exist.
-	user, err := h.DB.GetUserByEmail(r.Context(), claims.Email)
-	if err != nil {
-		respondError(w, http.StatusNotFound, "User not found", nil)
-		return
-	}
-
-	respondJSON(w, http.StatusOK, map[string]interface{}{
-		"id":         user.ID,
-		"email":      user.Email,
-		"name":       user.Name,
-		"created_at": user.CreatedAt,
-	})
-}
-
 // AppHandler handles app-related API endpoints.
 type AppHandler struct {
 	DB db.Store
@@ -130,20 +31,34 @@ type AppHandler struct {
 
 // GetApp handles GET /api/v1/apps/{appId}.
 func (h *AppHandler) GetApp(w http.ResponseWriter, r *http.Request) {
-	id, err := parseUUID(chi.URLParam(r, "appId"))
-	if err != nil {
-		respondError(w, http.StatusBadRequest, "Invalid app ID", nil)
-		return
-	}
-	app, ok := requireAppAccess(w, r, h.DB, id, false)
+	app, ok := appAccessFromPath(w, r, h.DB, false)
 	if !ok {
 		return
 	}
-	respondJSON(w, http.StatusOK, models.AppMetadata{
-		AppID: app.ID.String(), OrganizationID: app.OrganizationID,
-		DisplayName: app.DisplayName, CreatedAt: app.CreatedAt.Time, UpdatedAt: app.UpdatedAt.Time,
-		Platforms: []string{}, LatestReleases: map[string]models.LatestRelease{}, PendingReleases: map[string]models.PendingRelease{},
-	})
+	platforms, err := h.DB.AppPlatforms(r.Context(), []uuid.UUID{app.ID})
+	if err != nil {
+		respondError(w, 500, "Failed to fetch app platforms", nil)
+		return
+	}
+	respondJSON(w, http.StatusOK, appMetadata(app, platforms[app.ID]))
+}
+
+func appMetadata(app *db.AppRow, platforms []string) models.AppMetadata {
+	if platforms == nil {
+		platforms = []string{}
+	}
+	return models.AppMetadata{
+		AppID:                 app.ID.String(),
+		OrganizationID:        app.OrganizationID,
+		DisplayName:           app.DisplayName,
+		CreatedAt:             app.CreatedAt.Time,
+		UpdatedAt:             app.UpdatedAt.Time,
+		ArchivedAt:            app.ArchivedAt.Ptr(),
+		CrashReportingEnabled: app.CrashReportingEnabled,
+		Platforms:             platforms,
+		LatestReleases:        map[string]models.LatestRelease{},
+		PendingReleases:       map[string]models.PendingRelease{},
+	}
 }
 
 // GetApps handles GET /api/v1/apps
@@ -160,24 +75,122 @@ func (h *AppHandler) GetApps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var result []models.AppMetadata
-	for _, a := range apps {
-		result = append(result, models.AppMetadata{
-			AppID:           a.ID.String(),
-			OrganizationID:  a.OrganizationID,
-			DisplayName:     a.DisplayName,
-			CreatedAt:       a.CreatedAt.Time,
-			UpdatedAt:       a.UpdatedAt.Time,
-			Platforms:       []string{},
-			LatestReleases:  map[string]models.LatestRelease{},
-			PendingReleases: map[string]models.PendingRelease{},
+	respondAppList(w, r, h.DB, apps)
+}
+
+func respondAppList(w http.ResponseWriter, r *http.Request, store db.Store, apps []db.AppRow) {
+	q := r.URL.Query()
+	organizationList := chi.URLParam(r, "orgId") != ""
+	var platform, search, order, direction string
+	if organizationList {
+		platform, search = q.Get("platform"), strings.ToLower(q.Get("q"))
+		switch platform {
+		case "", "android", "ios", "linux", "macos", "windows":
+		default:
+			respondCodedError(w, 400, "invalid_platform", "Unknown release platform")
+			return
+		}
+		order, direction = q.Get("sort"), q.Get("direction")
+		if order == "" {
+			order = "updated"
+		}
+		if direction == "" {
+			direction = "desc"
+			if order == "name" {
+				direction = "asc"
+			}
+		}
+		if (order != "name" && order != "updated" && order != "created") || (direction != "asc" && direction != "desc") {
+			respondCodedError(w, 400, "invalid_sort", "Invalid app sort or direction")
+			return
+		}
+	}
+	if q.Get("includeArchived") != "true" {
+		apps = slices.DeleteFunc(apps, func(a db.AppRow) bool { return a.ArchivedAt.Valid })
+	}
+	ids := make([]uuid.UUID, len(apps))
+	for i, app := range apps {
+		ids[i] = app.ID
+	}
+	platforms, err := store.AppPlatforms(r.Context(), ids)
+	if err != nil {
+		respondError(w, 500, "Failed to fetch app platforms", nil)
+		return
+	}
+	result := make([]models.AppMetadata, 0, len(apps))
+	available := make(map[string]bool)
+	for i := range apps {
+		app := &apps[i]
+		for _, p := range platforms[app.ID] {
+			available[p] = true
+		}
+		if platform != "" && !slices.Contains(platforms[app.ID], platform) {
+			continue
+		}
+		if search != "" && !strings.Contains(strings.ToLower(app.DisplayName), search) {
+			continue
+		}
+		result = append(result, appMetadata(app, platforms[app.ID]))
+	}
+	if organizationList {
+		slices.SortFunc(result, func(a, b models.AppMetadata) int {
+			var diff int
+			switch order {
+			case "name":
+				diff = strings.Compare(strings.ToLower(a.DisplayName), strings.ToLower(b.DisplayName))
+			case "created":
+				diff = a.CreatedAt.Compare(b.CreatedAt)
+			case "updated":
+				diff = a.UpdatedAt.Compare(b.UpdatedAt)
+			}
+			if diff == 0 {
+				return strings.Compare(a.AppID, b.AppID)
+			}
+			if direction == "desc" {
+				return -diff
+			}
+			return diff
 		})
 	}
-	if result == nil {
-		result = []models.AppMetadata{}
+	page, ok := pagedList(w, r, "apps", result)
+	if !ok {
+		return
 	}
+	if !organizationList {
+		delete(page, "total_count")
+	} else if _, paginated := page["total_count"]; paginated {
+		page["platforms"] = slices.Sorted(maps.Keys(available))
+		if len(available) == 0 {
+			page["platforms"] = []string{}
+		}
+	}
+	respondJSON(w, http.StatusOK, page)
+}
 
-	respondJSON(w, http.StatusOK, map[string]interface{}{"apps": result})
+func (h *AppHandler) UpdateApp(w http.ResponseWriter, r *http.Request) {
+	app, ok := appAccessFromPath(w, r, h.DB, true)
+	if !ok {
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if !decodeAppControl(w, r, &req) {
+		respondCodedError(w, 400, "apps_patch_error", "Invalid request body")
+		return
+	}
+	if strings.TrimSpace(req.Name) == "" || utf8.RuneCountInString(req.Name) > 256 {
+		respondCodedError(w, 400, "apps_patch_invalid_display_name", "Enter an app name between 1 and 256 characters")
+		return
+	}
+	if err := h.DB.RenameApp(r.Context(), app.ID, app.OrganizationID, req.Name); db.NoRow(err) {
+		respondCodedError(w, 404, "app_not_found", "App not found")
+		return
+	} else if err != nil {
+		respondCodedError(w, 500, "apps_patch_error", "Failed to rename app")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // CreateApp handles POST /api/v1/apps
@@ -369,152 +382,4 @@ func (h *ChannelHandler) CreateChannel(w http.ResponseWriter, r *http.Request) {
 		AppID: channel.AppID,
 		Name:  channel.Name,
 	})
-}
-
-// OrganizationHandler handles organization-related API endpoints.
-type OrganizationHandler struct {
-	DB db.Store
-}
-
-// GetOrganizations handles GET /api/v1/organizations
-func (h *OrganizationHandler) GetOrganizations(w http.ResponseWriter, r *http.Request) {
-	claims := middleware.GetClaims(r)
-	if claims == nil {
-		respondError(w, http.StatusUnauthorized, "Unauthorized", nil)
-		return
-	}
-
-	orgs, err := h.DB.GetOrganizationsByUserID(r.Context(), claims.UserID)
-	if err != nil {
-		respondError(w, http.StatusInternalServerError, "Failed to fetch organizations", nil)
-		return
-	}
-
-	var result []models.OrganizationMembership
-	for _, o := range orgs {
-		result = append(result, models.OrganizationMembership{
-			Organization: models.Organization{
-				ID:               o.OrgID,
-				Name:             o.OrgName,
-				OrganizationType: o.OrgType,
-				CreatedAt:        o.CreatedAt.Time,
-				UpdatedAt:        o.CreatedAt.Time,
-			},
-			Role: o.Role,
-		})
-	}
-	if result == nil {
-		result = []models.OrganizationMembership{}
-	}
-
-	respondJSON(w, http.StatusOK, map[string]interface{}{"organizations": result})
-}
-
-func (h *OrganizationHandler) CreateOrganization(w http.ResponseWriter, r *http.Request) {
-	claims := middleware.GetClaims(r)
-	if claims == nil {
-		respondError(w, http.StatusUnauthorized, "Unauthorized", nil)
-		return
-	}
-	var req struct {
-		Name string `json:"name"`
-		Type string `json:"organization_type"`
-	}
-	if err := decodeJSON(r, &req); err != nil {
-		respondError(w, http.StatusBadRequest, "Invalid request body", nil)
-		return
-	}
-	if req.Type == "" {
-		req.Type = "team"
-	}
-	orgID, err := h.DB.CreateOrganization(r.Context(), req.Name, req.Type)
-	if err != nil {
-		respondError(w, http.StatusInternalServerError, "Failed to create organization", strPtr(err.Error()))
-		return
-	}
-	if err := h.DB.AddUserToOrganization(r.Context(), claims.UserID, orgID, "admin"); err != nil {
-		respondError(w, http.StatusInternalServerError, "Failed to add organization owner", nil)
-		return
-	}
-	orgs, err := h.DB.GetOrganizationsByUserID(r.Context(), claims.UserID)
-	if err != nil {
-		respondError(w, http.StatusInternalServerError, "Failed to fetch created organization", nil)
-		return
-	}
-	for _, org := range orgs {
-		if org.OrgID == orgID {
-			respondJSON(w, http.StatusCreated, models.Organization{ID: org.OrgID, Name: org.OrgName, OrganizationType: org.OrgType, CreatedAt: org.CreatedAt.Time, UpdatedAt: org.CreatedAt.Time})
-			return
-		}
-	}
-	respondError(w, http.StatusInternalServerError, "Created organization not found", nil)
-}
-
-func (h *OrganizationHandler) ListOrganizationUsers(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := h.requireOrgAdmin(w, r)
-	if !ok {
-		return
-	}
-	users, err := h.DB.ListOrganizationUsers(r.Context(), orgID)
-	if err != nil {
-		respondError(w, http.StatusInternalServerError, "Failed to fetch organization users", nil)
-		return
-	}
-	result := make([]map[string]interface{}, 0, len(users))
-	for _, u := range users {
-		result = append(result, map[string]interface{}{
-			"id": u.ID, "email": u.Email, "name": u.Name, "role": u.Role,
-			"email_verified": u.EmailVerified, "is_admin": u.IsAdmin,
-			"created_at": u.CreatedAt.Format("2006-01-02T15:04:05Z"),
-		})
-	}
-	respondJSON(w, http.StatusOK, map[string]interface{}{"users": result})
-}
-
-func (h *OrganizationHandler) AddOrganizationUser(w http.ResponseWriter, r *http.Request) {
-	orgID, ok := h.requireOrgAdmin(w, r)
-	if !ok {
-		return
-	}
-	var req struct {
-		Email string `json:"email"`
-		Role  string `json:"role"`
-	}
-	if err := decodeJSON(r, &req); err != nil {
-		respondError(w, http.StatusBadRequest, "Invalid request body", nil)
-		return
-	}
-	if req.Role == "" {
-		req.Role = "member"
-	}
-	user, err := h.DB.GetUserByEmail(r.Context(), req.Email)
-	if err != nil {
-		respondError(w, http.StatusNotFound, "User not found", strPtr("Create the user first, then add them to the organization."))
-		return
-	}
-	if err := h.DB.AddUserToOrganization(r.Context(), user.ID, orgID, req.Role); err != nil {
-		respondError(w, http.StatusInternalServerError, "Failed to add user to organization", nil)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (h *OrganizationHandler) requireOrgAdmin(w http.ResponseWriter, r *http.Request) (int, bool) {
-	claims := middleware.GetClaims(r)
-	if claims == nil {
-		respondError(w, http.StatusUnauthorized, "Unauthorized", nil)
-		return 0, false
-	}
-	orgID, err := strconv.Atoi(chi.URLParam(r, "orgId"))
-	if err != nil {
-		respondError(w, http.StatusBadRequest, "Invalid organization ID", nil)
-		return 0, false
-	}
-	user, _ := h.DB.GetUserByID(r.Context(), claims.UserID)
-	role, err := h.DB.GetOrganizationRole(r.Context(), claims.UserID, orgID)
-	if err != nil || (role != "admin" && (user == nil || !user.IsAdmin)) {
-		respondError(w, http.StatusForbidden, "Organization admin access required", nil)
-		return 0, false
-	}
-	return orgID, true
 }

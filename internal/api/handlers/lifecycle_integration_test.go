@@ -158,10 +158,13 @@ func TestPatchLifecycleHTTPIsScopedAndIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.db.PromotePatch(context.Background(), f.patch.ID, channel.ID); err != nil {
+	if _, err := f.db.CreatePatchArtifact(context.Background(), f.patch.ID, "aarch64", "ios", "hash", "patch", 1, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.db.CreatePatchArtifact(context.Background(), f.patch.ID, "aarch64", "ios", "hash", "patch", 1, nil, nil, nil); err != nil {
+	if err := f.objects.UploadObject(t.Context(), "patch", bytes.NewReader([]byte{1}), 1, "application/octet-stream", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.PromotePatch(context.Background(), f.patch.ID, channel.ID); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {

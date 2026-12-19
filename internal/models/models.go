@@ -17,17 +17,19 @@ type App struct {
 
 // AppMetadata is the full app info returned by GET /apps.
 type AppMetadata struct {
-	AppID                string                    `json:"app_id"`
-	OrganizationID       int                       `json:"organization_id,omitempty"`
-	DisplayName          string                    `json:"display_name"`
-	LatestReleaseVersion *string                   `json:"latest_release_version"`
-	LatestPatchNumber    *int                      `json:"latest_patch_number"`
-	CreatedAt            time.Time                 `json:"created_at"`
-	UpdatedAt            time.Time                 `json:"updated_at"`
-	Platforms            []string                  `json:"platforms"`
-	LatestReleases       map[string]LatestRelease  `json:"latest_releases"`
-	PendingReleases      map[string]PendingRelease `json:"pending_releases"`
-	IconURL              *string                   `json:"icon_url"`
+	AppID                 string                    `json:"app_id"`
+	OrganizationID        int                       `json:"organization_id,omitempty"`
+	DisplayName           string                    `json:"display_name"`
+	LatestReleaseVersion  *string                   `json:"latest_release_version"`
+	LatestPatchNumber     *int                      `json:"latest_patch_number"`
+	CreatedAt             time.Time                 `json:"created_at"`
+	UpdatedAt             time.Time                 `json:"updated_at"`
+	Platforms             []string                  `json:"platforms"`
+	LatestReleases        map[string]LatestRelease  `json:"latest_releases"`
+	PendingReleases       map[string]PendingRelease `json:"pending_releases"`
+	IconURL               *string                   `json:"icon_url"`
+	ArchivedAt            *time.Time                `json:"archived_at,omitempty"`
+	CrashReportingEnabled bool                      `json:"crash_reporting_enabled"`
 }
 
 // LatestRelease represents the latest analyzed release per platform.
@@ -70,6 +72,8 @@ type Release struct {
 	CreatedAt         time.Time                         `json:"created_at"`
 	UpdatedAt         time.Time                         `json:"updated_at"`
 	Platforms         map[string]ReleasePlatformDetails `json:"platforms"`
+	SupportsAssets    bool                              `json:"supports_assets"`
+	PatchGroups       []string                          `json:"patch_groups"`
 }
 
 // ReleaseStatus values.
@@ -156,6 +160,7 @@ type PatchCheckRequest struct {
 	CurrentPatchNumber      *int    `json:"current_patch_number"`
 	AcceptEncryptedPatch    bool    `json:"accept_encrypted_patch,omitempty"`
 	Nonce                   string  `json:"nonce,omitempty"`
+	SupportsAssets          bool    `json:"supports_assets,omitempty"`
 }
 
 // PatchCheckResponse is the POST /patches/check response body.
@@ -173,6 +178,14 @@ type PatchResponseAuthentication struct {
 	Signature string `json:"signature"`
 }
 
+// PatchAssetManifest identifies the signed manifest and its content-addressed blobs.
+type PatchAssetManifest struct {
+	ManifestURL   string  `json:"manifest_url"`
+	BlobBaseURL   string  `json:"blob_base_url"`
+	Hash          string  `json:"hash"`
+	HashSignature *string `json:"hash_signature,omitempty"`
+}
+
 // PatchCheckMetadata is the patch metadata returned in patch check.
 type PatchCheckMetadata struct {
 	Number           int                      `json:"number"`
@@ -181,6 +194,7 @@ type PatchCheckMetadata struct {
 	HashSignature    *string                  `json:"hash_signature"`
 	OfflineExpiresAt *time.Time               `json:"offline_expires_at,omitempty"`
 	Encryption       *PatchEncryptionMetadata `json:"encryption,omitempty"`
+	AssetManifest    *PatchAssetManifest      `json:"asset_manifest,omitempty"`
 }
 
 // PatchEncryptionMetadata describes an encrypted patch download. The patch
@@ -288,11 +302,12 @@ type CreateAppRequest struct {
 
 // CreateReleaseRequest is the POST /releases request body.
 type CreateReleaseRequest struct {
-	SelectionProtocol *int    `json:"selection_protocol"`
-	Version           string  `json:"version"`
-	FlutterRevision   string  `json:"flutter_revision"`
-	FlutterVersion    *string `json:"flutter_version"`
-	DisplayName       *string `json:"display_name"`
+	SelectionProtocol *int     `json:"selection_protocol"`
+	Version           string   `json:"version"`
+	FlutterRevision   string   `json:"flutter_revision"`
+	FlutterVersion    *string  `json:"flutter_version"`
+	DisplayName       *string  `json:"display_name"`
+	PatchGroups       []string `json:"patch_groups,omitempty"`
 }
 
 // CreateReleaseResponse wraps the created release.
@@ -329,6 +344,10 @@ type CreateReleaseArtifactResponse struct {
 type CreatePatchRequest struct {
 	ReleaseID int                    `json:"release_id"`
 	Metadata  map[string]interface{} `json:"metadata"`
+	Platform  string                 `json:"platform,omitempty"`
+	LinkKey   *string                `json:"link_key,omitempty"`
+	GitSHA    *string                `json:"git_sha,omitempty"`
+	GitDirty  *bool                  `json:"git_dirty,omitempty"`
 }
 
 // CreatePatchResponse wraps the created patch.
@@ -365,6 +384,8 @@ type UpdateReleaseRequest struct {
 	Status          string                 `json:"status"`
 	Platform        string                 `json:"platform"`
 	Metadata        map[string]interface{} `json:"metadata"`
+	PatchGroups     []string               `json:"patch_groups,omitempty"`
+	Notes           *string                `json:"notes,omitempty"`
 }
 
 // PromotePatchRequest is the POST /patches/promote request body.

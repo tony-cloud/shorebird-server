@@ -83,5 +83,8 @@ func (s *PgStore) AuthorityTransaction(ctx context.Context, id int, f func(*Auth
 // Existing patch readers see rollback state from the release's authority.
 const rolledBackNumbers = `SELECT rb.patch_number FROM rolled_back_patches rb JOIN releases r ON r.id=rb.release_id
  WHERE r.id=$1 AND r.selection_protocol<>3
- UNION ALL SELECT p.number FROM v3_patch_status s JOIN patches p ON p.id=s.patch_id
+ UNION SELECT p.number FROM patches p JOIN releases r ON r.id=p.release_id
+ WHERE p.release_id=$1 AND r.selection_protocol=1 AND p.rolled_back
+ AND NOT EXISTS(SELECT 1 FROM patches q WHERE q.release_id=p.release_id AND q.number=p.number AND NOT q.rolled_back)
+ UNION SELECT p.number FROM v3_patch_status s JOIN patches p ON p.id=s.patch_id
  WHERE s.release_id=$1 AND s.status='rolledback'`
