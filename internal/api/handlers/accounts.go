@@ -240,8 +240,7 @@ func organizationWireRole(role string) string {
 }
 
 func (h *OrganizationHandler) GetOrganizationApps(w http.ResponseWriter, r *http.Request) {
-	claims := middleware.GetClaims(r)
-	if claims == nil {
+	if middleware.GetClaims(r) == nil && middleware.GetServiceAccount(r) == nil {
 		respondError(w, http.StatusUnauthorized, "Unauthorized", nil)
 		return
 	}
@@ -250,7 +249,7 @@ func (h *OrganizationHandler) GetOrganizationApps(w http.ResponseWriter, r *http
 		respondCodedError(w, http.StatusBadRequest, "organization_id_malformed", "Invalid organization ID.")
 		return
 	}
-	if !canAccessOrganization(r, h.DB, claims.UserID, orgID, false) {
+	if !canAccessOrganization(r, h.DB, orgID, false) {
 		respondCodedError(w, http.StatusForbidden, "organization_access_denied", "Organization access required.")
 		return
 	}
@@ -264,20 +263,28 @@ func (h *OrganizationHandler) GetOrganizationApps(w http.ResponseWriter, r *http
 
 // GetOrganizations handles GET /api/v1/organizations
 func (h *OrganizationHandler) GetOrganizations(w http.ResponseWriter, r *http.Request) {
-	claims := middleware.GetClaims(r)
-	if claims == nil {
+	var orgs []db.OrgMembershipRow
+	service := middleware.GetServiceAccount(r)
+	if service != nil {
+		orgs = []db.OrgMembershipRow{service.Organization}
+	} else if claims := middleware.GetClaims(r); claims != nil {
+		var err error
+		orgs, err = h.DB.GetOrganizationsByUserID(r.Context(), claims.UserID)
+		if err != nil {
+			respondError(w, http.StatusInternalServerError, "Failed to fetch organizations", nil)
+			return
+		}
+	} else {
 		respondError(w, http.StatusUnauthorized, "Unauthorized", nil)
-		return
-	}
-
-	orgs, err := h.DB.GetOrganizationsByUserID(r.Context(), claims.UserID)
-	if err != nil {
-		respondError(w, http.StatusInternalServerError, "Failed to fetch organizations", nil)
 		return
 	}
 
 	result := make([]models.OrganizationMembership, 0, len(orgs))
 	for _, o := range orgs {
+		role := o.Role
+		if service == nil {
+			role = organizationWireRole(role)
+		}
 		result = append(result, models.OrganizationMembership{
 			Organization: models.Organization{
 				ID:               o.OrgID,
@@ -286,7 +293,7 @@ func (h *OrganizationHandler) GetOrganizations(w http.ResponseWriter, r *http.Re
 				CreatedAt:        o.CreatedAt.Time,
 				UpdatedAt:        o.UpdatedAt.Time,
 			},
-			Role: organizationWireRole(o.Role),
+			Role: role,
 		})
 	}
 	if page, ok := pagedList(w, r, "organizations", result); ok {

@@ -287,13 +287,8 @@ func TestRefreshHTTPRejectsExpiredAndUnverifiedCredentials(t *testing.T) {
 		t.Fatalf("unverified %d %s", status, body)
 	}
 	// Token storage contains the digest, never the reusable bearer credential.
-	handler := AuthHandler{DB: f.db}
-	request := httptest.NewRequest("POST", "/", bytes.NewReader(nil))
-	token, err := handler.createRefreshToken(request, f.ownerID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.ConsumeAccountToken(ctx, token, "refresh"); err == nil {
-		t.Fatal("plaintext refresh token was stored")
+	login := identityLogin(t, f, "owner@example.test")
+	if _, err := f.db.RotateSession(ctx, login.RefreshToken, hashToken("replacement"), time.Now().Add(time.Hour)); !db.NoRow(err) {
+		t.Fatalf("plaintext refresh lookup should not match a digest: %v", err)
 	}
 }

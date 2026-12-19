@@ -20,6 +20,7 @@ type ServiceQuery struct {
 	Account, Target     int64
 	Action, Name, Role  string
 	Rule                GithubRule
+	Key                 KeyInput
 	DirectoryPage
 }
 
@@ -188,15 +189,27 @@ func serviceAccounts(ctx context.Context, s transactionStore, q ServiceQuery) (D
 				return err
 			}
 			return audit("service_account.trust_rule.delete", 4, "trust_rule", q.Target, "")
-		// The self-hosted issuer only issues human sessions.
 		case "keys":
-			d.result.Body["keys"] = []record{}
-			if q.Limit > 0 {
-				d.result.Body["total_count"] = 0
+			return d.list("keys", keyColumns, "FROM api_keys WHERE account_id=$1", keyOrder, []any{q.Account}, func(row scanRow) (record, error) {
+				key, err := scanAPIKey(row)
+				return key.metadata(), err
+			})
+		case "create_key":
+			key, err := insertAPIKey(ctx, tx, nil, &q.Account, q.Key)
+			if err != nil {
+				return err
 			}
-			return nil
+			d.result.Body = key.metadata()
+			return audit("service_account.key.create", 1, "api_key", key.ID, "")
 		case "revoke_key":
-			return DirectoryError("service_account_key_not_found")
+			err := tx.row(ctx, "DELETE FROM api_keys WHERE account_id=$1 AND id=$2 RETURNING id", q.Account, q.Target).Scan(&q.Target)
+			if NoRow(err) {
+				return DirectoryError("service_account_key_not_found")
+			}
+			if err != nil {
+				return err
+			}
+			return audit("service_account.key.revoke", 4, "api_key", q.Target, "")
 		default:
 			return DirectoryError("service_account_bad_request")
 		}

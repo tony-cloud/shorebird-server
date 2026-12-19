@@ -121,7 +121,9 @@ func (s *v3Service) op(r *http.Request, release *db.ReleaseRow) *operation {
 	need(ok && release.SelectionProtocol == 3, "trust_unverified")
 	cfg := app.Releases[release.Version]
 	o := &operation{svc: s, r: r, release: release, route: r.Method + " " + r.URL.Path, app: app, cfg: cfg}
-	if c := middleware.GetClaims(r); c != nil {
+	if service := middleware.GetServiceAccount(r); service != nil {
+		o.principal = "service:" + dec(service.ID)
+	} else if c := middleware.GetClaims(r); c != nil {
 		o.principal = strconv.Itoa(c.UserID)
 	}
 	return o

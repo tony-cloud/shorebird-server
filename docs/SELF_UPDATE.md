@@ -223,6 +223,11 @@ to a legacy version, stop the service and restore both the old binary and its
 matching pre-upgrade database backup. Backups tagged `policy1` support these
 policies, so upgrades within that generation allow writes throughout the trial.
 
+The server signs session JWTs with a separate signing key. Binaries that
+predate sessions cannot accept these tokens. If a failed trial restores
+such a binary, users who signed in or refreshed during the trial must sign
+in again. This also applies to a manual rollback across that boundary.
+
 ## Manual rollback
 
 While `rollback_version` is reported (journal `trial` or `healthy`, compatible
@@ -423,7 +428,7 @@ uploads, which run without a database, are audited in the same place.
 | Container: "keep auto-update disabled" | `managed_externally` detected and enforced | Requested: immutable images must never replace binaries. |
 | Updated image rolled back on any later failure | Probation (`SERVER_UPDATE_TRIAL_SECONDS`), then restart without rollback | A database outage a week later should not revert a good binary. |
 | Upload requires the dev channel | Stable ZIPs on either channel, dev ZIPs need dev | Air-gapped stable servers can install stable releases. |
-| Superuser session vs. personal access token; password + MFA | Global admin; password re-authentication + rate limit for rollback | This server has one token type and no MFA. |
+| Superuser session vs. personal access token; password + MFA | Global admin; password re-authentication + rate limit for rollback | Service accounts cannot use admin routes. This server has no MFA. |
 | `trust.UpdatePublicKey` constant, seed file | Pinned key list via `-ldflags`, PKCS#8, key IDs, domain-separated digest | Rotation, P4 conventions, no key in source. |
 | `minio/selfupdate` | Two renames under the journal | No new dependency; same transaction. |
 | ZIP held in memory | ZIP spooled to a temp file next to the executable | Bounded memory for ~20 MB images. |

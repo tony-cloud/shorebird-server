@@ -81,14 +81,26 @@ func (h directoryHandler) resolveOwner(ctx context.Context, owner string) (int64
 func (h directoryHandler) service(action string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		invalid := func() { directoryFailure(w, db.DirectoryError("service_account_bad_request")) }
-		q := db.ServiceQuery{Actor: middleware.GetClaims(r).UserID, Organization: directoryID(r, "orgId"), Action: action}
+		claims := middleware.GetClaims(r)
+		if claims == nil {
+			directoryFailure(w, db.DirectoryError("service_account_forbidden"))
+			return
+		}
+		if action == "keys" || action == "create_key" || action == "revoke_key" {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		q := db.ServiceQuery{Actor: claims.UserID, Organization: directoryID(r, "orgId"), Action: action}
 		if q.Organization == 0 {
 			directoryFailure(w, db.DirectoryError("organization_id_malformed"))
 			return
 		}
 		_, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-		if r.Method != http.MethodGet && strings.HasPrefix(token, "sb_api_") {
+		if r.Method != http.MethodGet && (claims.PresentedAsKey || strings.HasPrefix(token, "sb_api_")) {
 			directoryFailure(w, db.DirectoryError("personal_access_token_forbidden"))
+			return
+		}
+		if action == "create_key" && !claims.IsConsole() {
+			directoryFailure(w, db.DirectoryError("service_account_forbidden"))
 			return
 		}
 		var err error
@@ -99,6 +111,7 @@ func (h directoryHandler) service(action string) http.HandlerFunc {
 				return
 			}
 		}
+		var secret string
 		status := 200
 		switch action {
 		case "list", "keys", "rules":
@@ -107,12 +120,19 @@ func (h directoryHandler) service(action string) http.HandlerFunc {
 				directoryFailure(w, err)
 				return
 			}
-		case "delete_rule", "revoke_key":
-			key := "ruleId"
-			if action == "revoke_key" {
-				key = "keyId"
+		case "create_key":
+			var ok bool
+			q.Key, secret, ok = prepareKey(w, r)
+			if !ok {
+				return
 			}
-			q.Target, err = strconv.ParseInt(chi.URLParam(r, key), 10, 32)
+			status = http.StatusCreated
+		case "delete_rule", "revoke_key":
+			key, bits := "ruleId", 32
+			if action == "revoke_key" {
+				key, bits = "keyId", 64
+			}
+			q.Target, err = strconv.ParseInt(chi.URLParam(r, key), 10, bits)
 			if err != nil || q.Target < 1 {
 				invalid()
 				return
@@ -167,6 +187,9 @@ func (h directoryHandler) service(action string) http.HandlerFunc {
 			status = 201
 		}
 		result, err := h.store.ServiceAccounts(r.Context(), q)
+		if err == nil && action == "create_key" {
+			result.Body["api_key"] = secret
+		}
 		directoryResponse(w, status, result, false, err)
 	}
 }

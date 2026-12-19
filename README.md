@@ -91,7 +91,8 @@ All settings via environment variables. See `.env.example` for the full list.
 JWT credentials are limited to 8 KiB before parsing, including on the legacy
 bearer refresh route. This limit excludes the `Bearer ` and optional `sb_api_`
 prefixes. Server-issued identity tokens are normally under 1 KiB. Oversized
-credentials return HTTP 401; opaque refresh-token rotation is unchanged.
+credentials return HTTP 401. See [sessions and personal keys](docs/UPSTREAM_COMPATIBILITY.md#sessions-and-personal-keys)
+for refresh, revocation and pre-upgrade login behavior.
 
 ### Serve the CLI's default toolchain URLs
 
@@ -287,13 +288,19 @@ The first registered account becomes a global admin. Existing SQLite users are m
 
 ### 6. Configure Shorebird CLI
 
+Replace `your.example` with the server hostname. Protocol 3 release and patch
+commands require both URLs to use HTTPS, including in CI.
+
 ```bash
-export SHOREBIRD_HOSTED_URL=http://localhost:8080
-export AUTH_SERVICE_URL=http://localhost:8080/auth
-export SHOREBIRD_TOKEN=<your-jwt-token>
+export SHOREBIRD_HOSTED_URL=https://your.example
+export AUTH_SERVICE_URL=https://your.example/auth
+shorebird login
 ```
 
 Then use `shorebird init`, `shorebird release`, and `shorebird patch` as normal.
+For CI, keep both URLs and replace `shorebird login` with a
+[service account key from your secret store](docs/ENTERPRISE_DIRECTORY.md#using-a-key-in-ci).
+Use `/account` to review logins and `/account/api-keys` for personal keys.
 
 ### 7. Configure device-side `shorebird.yaml`
 
@@ -312,12 +319,13 @@ base_url: http://your-server.com:8080
 The tables below list common routes. The [OpenAPI reference](internal/api/handlers/openapi.yaml)
 is also available on the running server at `/api/v1/openapi.yaml`.
 
-### Auth (public)
+### Authentication
 | Method | Path | Description |
 |--------|------|-------------|
 | POST | `/auth/register` | Register a new user |
 | POST | `/auth/token` | Login (get JWT) |
 | POST | `/auth/refresh` | Refresh JWT |
+| POST | `/auth/revoke` | Sign out with a refresh token |
 | GET | `/auth/public-settings` | Registration/SSO capabilities for login UI |
 | POST | `/auth/verify-email/request` | Send verification email |
 | GET | `/auth/verify-email` | Verify email by token |
@@ -327,7 +335,7 @@ is also available on the running server at `/api/v1/openapi.yaml`.
 | GET | `/auth/sso/login` | Start Casdoor OAuth login |
 | GET | `/auth/sso/callback` | Casdoor OAuth callback |
 
-### API v1 (JWT required unless noted)
+### API v1 (bearer credential required unless noted)
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/v1/users/me` | Get current user |
@@ -335,7 +343,7 @@ is also available on the running server at `/api/v1/openapi.yaml`.
 | POST | `/api/v1/users` | Create user |
 | GET | `/api/v1/apps` | List apps |
 | GET | `/api/v1/apps/{appId}` | Fetch one visible app |
-| GET | `/api/v1/apps/{appId}/signing-key` | Get/create managed public key (organization admin) |
+| GET | `/api/v1/apps/{appId}/signing-key` | Get/create managed public key (organization admin, developer or appManager service account) |
 | POST | `/api/v1/apps` | Create app |
 | DELETE | `/api/v1/apps/{appId}` | Delete app |
 | PATCH | `/api/v1/apps/{appId}/transfer` | Transfer app ownership to another organization |

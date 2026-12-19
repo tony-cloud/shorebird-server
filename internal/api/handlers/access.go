@@ -2,15 +2,30 @@ package handlers
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/shorebird-server/internal/api/middleware"
 	"github.com/shorebird-server/internal/db"
 )
 
+var requireHuman = allowServiceRoles()
+
+func allowServiceRoles(roles ...string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			service := middleware.GetServiceAccount(r)
+			if service != nil && !slices.Contains(roles, service.Organization.Role) {
+				respondError(w, http.StatusForbidden, "Service account access denied", nil)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 func requireAppAccess(w http.ResponseWriter, r *http.Request, store db.Store, appID uuid.UUID, manage bool) (*db.AppRow, bool) {
-	claims := middleware.GetClaims(r)
-	if claims == nil {
+	if middleware.GetClaims(r) == nil && middleware.GetServiceAccount(r) == nil {
 		respondError(w, http.StatusUnauthorized, "Unauthorized", nil)
 		return nil, false
 	}
@@ -23,7 +38,7 @@ func requireAppAccess(w http.ResponseWriter, r *http.Request, store db.Store, ap
 		respondCodedError(w, http.StatusFailedDependency, "app_lookup_error", "Failed to look up app")
 		return nil, false
 	}
-	if canAccessOrganization(r, store, claims.UserID, app.OrganizationID, manage) {
+	if canAccessOrganization(r, store, app.OrganizationID, manage) {
 		return app, true
 	}
 	if manage {
@@ -34,7 +49,16 @@ func requireAppAccess(w http.ResponseWriter, r *http.Request, store db.Store, ap
 	return nil, false
 }
 
-func canAccessOrganization(r *http.Request, store db.Store, userID, orgID int, manage bool) bool {
+func canAccessOrganization(r *http.Request, store db.Store, orgID int, manage bool) bool {
+	if service := middleware.GetServiceAccount(r); service != nil {
+		org := service.Organization
+		return org.OrgID == orgID && (org.Role == "developer" || org.Role == "appManager" || !manage && org.Role == "viewer")
+	}
+	claims := middleware.GetClaims(r)
+	if claims == nil {
+		return false
+	}
+	userID := claims.UserID
 	user, _ := store.GetUserByID(r.Context(), userID)
 	if user != nil && user.IsAdmin {
 		return true

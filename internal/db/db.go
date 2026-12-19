@@ -277,10 +277,12 @@ func (db *PgStore) GetAppByIDString(ctx context.Context, appID string) (*AppRow,
 	return db.GetAppByID(ctx, id)
 }
 
-// DeleteApp deletes an app by ID.
-func (db *PgStore) DeleteApp(ctx context.Context, appID uuid.UUID) error {
-	_, err := db.exec(ctx, `DELETE FROM apps WHERE id = $1`, appID)
-	return err
+const deleteAppSQL = `DELETE FROM apps WHERE id = $1 AND organization_id = $2 RETURNING 1`
+
+// DeleteApp checks that the app still belongs to the authorized organization.
+func (db *PgStore) DeleteApp(ctx context.Context, appID uuid.UUID, orgID int) error {
+	var found int
+	return db.queryRow(ctx, deleteAppSQL, appID, orgID).Scan(&found)
 }
 
 func (db *PgStore) UpdateAppOrganization(ctx context.Context, appID uuid.UUID, orgID int) error {

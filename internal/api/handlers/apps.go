@@ -63,13 +63,16 @@ func appMetadata(app *db.AppRow, platforms []string) models.AppMetadata {
 
 // GetApps handles GET /api/v1/apps
 func (h *AppHandler) GetApps(w http.ResponseWriter, r *http.Request) {
-	claims := middleware.GetClaims(r)
-	if claims == nil {
+	var apps []db.AppRow
+	var err error
+	if service := middleware.GetServiceAccount(r); service != nil {
+		apps, err = h.DB.GetAppsByOrganization(r.Context(), service.Organization.OrgID)
+	} else if claims := middleware.GetClaims(r); claims != nil {
+		apps, err = h.DB.GetAppsByUserID(r.Context(), claims.UserID)
+	} else {
 		respondError(w, http.StatusUnauthorized, "Unauthorized", nil)
 		return
 	}
-
-	apps, err := h.DB.GetAppsByUserID(r.Context(), claims.UserID)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "Failed to fetch apps", nil)
 		return
@@ -196,18 +199,22 @@ func (h *AppHandler) UpdateApp(w http.ResponseWriter, r *http.Request) {
 // CreateApp handles POST /api/v1/apps
 func (h *AppHandler) CreateApp(w http.ResponseWriter, r *http.Request) {
 	claims := middleware.GetClaims(r)
-	if claims == nil {
+	service := middleware.GetServiceAccount(r)
+	if claims == nil && service == nil {
 		respondError(w, http.StatusUnauthorized, "Unauthorized", nil)
 		return
 	}
 
 	var req models.CreateAppRequest
+	if service != nil {
+		req.OrganizationID = service.Organization.OrgID
+	}
 	if err := decodeJSON(r, &req); err != nil {
 		respondError(w, http.StatusBadRequest, "Invalid request body", nil)
 		return
 	}
 
-	if req.OrganizationID == 0 {
+	if service == nil && req.OrganizationID == 0 {
 		// Default to user's first organization
 		orgs, err := h.DB.GetOrganizationsByUserID(r.Context(), claims.UserID)
 		if err != nil || len(orgs) == 0 {
@@ -223,7 +230,7 @@ func (h *AppHandler) CreateApp(w http.ResponseWriter, r *http.Request) {
 			req.OrganizationID = orgs[0].OrgID
 		}
 	}
-	if !h.canManageOrganization(r, claims.UserID, req.OrganizationID) {
+	if !h.canManageOrganization(r, req.OrganizationID) {
 		respondError(w, http.StatusForbidden, "Organization admin access required", nil)
 		return
 	}
@@ -250,8 +257,7 @@ func (h *AppHandler) CreateApp(w http.ResponseWriter, r *http.Request) {
 
 // DeleteApp handles DELETE /api/v1/apps/{appId}
 func (h *AppHandler) DeleteApp(w http.ResponseWriter, r *http.Request) {
-	claims := middleware.GetClaims(r)
-	if claims == nil {
+	if middleware.GetClaims(r) == nil && middleware.GetServiceAccount(r) == nil {
 		respondError(w, http.StatusUnauthorized, "Unauthorized", nil)
 		return
 	}
@@ -266,12 +272,15 @@ func (h *AppHandler) DeleteApp(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusNotFound, "App not found", nil)
 		return
 	}
-	if !h.canManageOrganization(r, claims.UserID, app.OrganizationID) {
+	if !h.canManageOrganization(r, app.OrganizationID) {
 		respondError(w, http.StatusForbidden, "Organization admin access required", nil)
 		return
 	}
 
-	if err := h.DB.DeleteApp(r.Context(), id); err != nil {
+	if err := h.DB.DeleteApp(r.Context(), id, app.OrganizationID); db.NoRow(err) {
+		respondCodedError(w, http.StatusNotFound, "app_not_found", "App not found")
+		return
+	} else if err != nil {
 		respondError(w, http.StatusInternalServerError, "Failed to delete app", nil)
 		return
 	}
@@ -303,7 +312,7 @@ func (h *AppHandler) TransferApp(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusNotFound, "App not found", nil)
 		return
 	}
-	if !h.canManageOrganization(r, claims.UserID, app.OrganizationID) || !h.canManageOrganization(r, claims.UserID, req.OrganizationID) {
+	if !h.canManageOrganization(r, app.OrganizationID) || !h.canManageOrganization(r, req.OrganizationID) {
 		respondError(w, http.StatusForbidden, "Organization admin access required", nil)
 		return
 	}
@@ -314,8 +323,8 @@ func (h *AppHandler) TransferApp(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *AppHandler) canManageOrganization(r *http.Request, userID, orgID int) bool {
-	return canAccessOrganization(r, h.DB, userID, orgID, true)
+func (h *AppHandler) canManageOrganization(r *http.Request, orgID int) bool {
+	return canAccessOrganization(r, h.DB, orgID, true)
 }
 
 // ChannelHandler handles channel-related API endpoints.

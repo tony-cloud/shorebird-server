@@ -12,7 +12,6 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
-	"github.com/shorebird-server/internal/api/middleware"
 	"github.com/shorebird-server/internal/db"
 	"github.com/shorebird-server/internal/models"
 	"github.com/shorebird-server/internal/selection"
@@ -422,7 +421,7 @@ func (h *ReleaseHandler) GetReleaseArtifacts(w http.ResponseWriter, r *http.Requ
 	}
 
 	if release.SelectionProtocol == 3 {
-		manage := canAccessOrganization(r, h.DB, middleware.GetClaims(r).UserID, app.OrganizationID, true)
+		manage := canAccessOrganization(r, h.DB, app.OrganizationID, true)
 		artifacts, err = readableV3Packages(r.Context(), h.DB, release, artifacts, manage)
 		if err != nil {
 			v3Error(w, err)

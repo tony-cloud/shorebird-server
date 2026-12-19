@@ -90,6 +90,7 @@ type Store interface {
 	BuildAssetsStore
 	CrashReportingStore
 	AccountStore
+	IdentityStore
 	DirectoryStore
 	Close()
 
@@ -123,7 +124,7 @@ type Store interface {
 	GetAppsByOrganization(ctx context.Context, orgID int) ([]AppRow, error)
 	GetAppByID(ctx context.Context, appID uuid.UUID) (*AppRow, error)
 	GetAppByIDString(ctx context.Context, appID string) (*AppRow, error)
-	DeleteApp(ctx context.Context, appID uuid.UUID) error
+	DeleteApp(ctx context.Context, appID uuid.UUID, orgID int) error
 	UpdateAppOrganization(ctx context.Context, appID uuid.UUID, orgID int) error
 	GetAppsByUserID(ctx context.Context, userID int) ([]AppRow, error)
 

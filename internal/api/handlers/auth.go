@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -90,6 +89,7 @@ type casdoorProfile struct {
 
 // LoginPage handles GET /auth/login — OAuth HTML login form.
 func (h *AuthHandler) LoginPage(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	continueURL := r.URL.Query().Get("continue")
 	if continueURL == "" {
 		respondError(w, http.StatusBadRequest, "Missing continue parameter", nil)
@@ -122,6 +122,8 @@ func (h *AuthHandler) LoginPage(w http.ResponseWriter, r *http.Request) {
 
 // Login handles POST /auth/token — supports OAuth form-encoded + JSON body.
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	ct := r.Header.Get("Content-Type")
 
 	// --- OAuth 2.0 form-encoded ---
@@ -130,11 +132,11 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 			respondError(w, http.StatusBadRequest, "Invalid form data", nil)
 			return
 		}
-		grantType := r.FormValue("grant_type")
+		grantType := r.PostForm.Get("grant_type")
 
 		switch grantType {
 		case "authorization_code":
-			code := r.FormValue("code")
+			code := r.PostForm.Get("code")
 			if code == "" {
 				respondError(w, http.StatusBadRequest, "Missing code parameter", nil)
 				return
@@ -153,28 +155,13 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 				respondError(w, http.StatusForbidden, "Email verification required", strPtr("Verify your email address before signing in."))
 				return
 			}
-			h.writeOAuthTokenResponse(w, r, user.ID, user.Email)
+			h.issueCredentials(w, r, user, nil, "cli", "", true)
 
 		case "refresh_token":
-			refreshToken := r.FormValue("refresh_token")
-			if refreshToken == "" {
-				respondError(w, http.StatusBadRequest, "Missing refresh_token parameter", nil)
-				return
-			}
-			session, err := h.DB.ConsumeAccountToken(r.Context(), hashToken(refreshToken), "refresh")
-			if err != nil {
-				respondError(w, http.StatusBadRequest, "Invalid refresh token", nil)
-				return
-			}
-			user, err := h.DB.GetUserByID(r.Context(), session.UserID)
-			if err != nil || !user.EmailVerified {
-				respondError(w, http.StatusForbidden, "Email verification required", nil)
-				return
-			}
-			h.writeOAuthTokenResponse(w, r, user.ID, user.Email)
+			h.rotateRefresh(w, r, r.PostForm.Get("refresh_token"), true)
 
 		default:
-			respondError(w, http.StatusBadRequest, "Unsupported grant_type: "+grantType, nil)
+			respondError(w, http.StatusBadRequest, "Unsupported grant_type", nil)
 		}
 		return
 	}
@@ -201,93 +188,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token, err := h.AuthService.GenerateToken(user.ID, user.Email)
-	if err != nil {
-		respondError(w, http.StatusInternalServerError, "Failed to generate token", nil)
-		return
-	}
-
-	refreshToken, err := h.createRefreshToken(r, user.ID)
-	if err != nil {
-		respondError(w, http.StatusInternalServerError, "Failed to generate refresh token", nil)
-		return
-	}
-
-	respondJSON(w, http.StatusOK, models.AuthTokenResponse{
-		Token:              token,
-		RefreshToken:       refreshToken,
-		Email:              user.Email,
-		MustChangePassword: user.MustChangePassword,
-	})
-}
-
-// Refresh handles POST /auth/refresh
-func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		RefreshToken string `json:"refresh_token"`
-	}
-	var userID int
-	if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
-		if err := decodeJSON(r, &req); err != nil {
-			respondError(w, http.StatusBadRequest, "Invalid request body", nil)
-			return
-		}
-	}
-	if req.RefreshToken != "" {
-		session, err := h.DB.ConsumeAccountToken(r.Context(), hashToken(req.RefreshToken), "refresh")
-		if err != nil {
-			respondError(w, http.StatusUnauthorized, "Invalid refresh token", nil)
-			return
-		}
-		userID = session.UserID
-	} else {
-		// Preserve the legacy access-token refresh route without accepting JWTs as OAuth refresh credentials.
-		authHeader := r.Header.Get("Authorization")
-		// Bound input before Fields allocates a slice for untrusted whitespace.
-		if len(authHeader) > auth.MaxTokenLength+len("Bearer sb_api_") {
-			respondError(w, http.StatusUnauthorized, "Invalid token", nil)
-			return
-		}
-		parts := strings.Fields(authHeader)
-		if len(parts) != 2 || !strings.EqualFold(parts[0], "bearer") {
-			respondError(w, http.StatusUnauthorized, "Invalid token", nil)
-			return
-		}
-		claims, err := h.AuthService.ValidateToken(strings.TrimPrefix(parts[1], "sb_api_"))
-		if err != nil {
-			respondError(w, http.StatusUnauthorized, "Invalid token", nil)
-			return
-		}
-		userID = claims.UserID
-	}
-	user, err := h.DB.GetUserByID(r.Context(), userID)
-	if err != nil || !user.EmailVerified {
-		respondError(w, http.StatusForbidden, "Email verification required", nil)
-		return
-	}
-
-	if user.MustChangePassword {
-		respondError(w, http.StatusForbidden, "Password change required", nil)
-		return
-	}
-
-	token, err := h.AuthService.GenerateToken(user.ID, user.Email)
-	if err != nil {
-		respondError(w, http.StatusInternalServerError, "Failed to generate token", nil)
-		return
-	}
-
-	refreshToken, err := h.createRefreshToken(r, user.ID)
-	if err != nil {
-		respondError(w, http.StatusInternalServerError, "Failed to generate refresh token", nil)
-		return
-	}
-
-	respondJSON(w, http.StatusOK, models.AuthTokenResponse{
-		Token:        token,
-		RefreshToken: refreshToken,
-		Email:        user.Email,
-	})
+	h.issueCredentials(w, r, user, nil, "console", "", false)
 }
 
 // Register handles POST /auth/register
@@ -465,6 +366,7 @@ func (h *AuthHandler) SSOLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AuthHandler) SSOCallback(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	code := r.URL.Query().Get("code")
 	if code == "" {
 		respondError(w, http.StatusBadRequest, "Missing SSO code", nil)
@@ -478,7 +380,7 @@ func (h *AuthHandler) SSOCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	profile, err := h.exchangeCasdoorProfile(r, code)
 	if err != nil {
-		respondError(w, http.StatusBadGateway, "SSO login failed", strPtr(err.Error()))
+		respondError(w, http.StatusBadGateway, "SSO login failed", nil)
 		return
 	}
 	user, err := h.DB.GetUserByEmail(r.Context(), profile.Email)
@@ -509,7 +411,12 @@ func (h *AuthHandler) SSOCallback(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, fmt.Sprintf("%s?code=%s", stateValues.Get("continue"), code), http.StatusFound)
 		return
 	}
-	token, _ := h.AuthService.GenerateToken(user.ID, user.Email)
+	session := newLoginSession(r, user.ID, "console", time.Now().UTC().Add(h.AuthService.TokenDuration()))
+	token, err := h.AuthService.GenerateSessionToken(user.ID, user.Email, session.ID)
+	if err != nil || h.DB.CreateSession(r.Context(), session, "") != nil {
+		sessionFailure(w)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprintf(w, `<html><body><script>localStorage.setItem('shorebird_token', %q); location.href='/';</script></body></html>`, token)
 }
@@ -557,8 +464,7 @@ func generateURLToken() string {
 }
 
 func hashToken(token string) string {
-	sum := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(sum[:])
+	return auth.TokenHash(token)
 }
 
 func (h *AuthHandler) exchangeCasdoorProfile(r *http.Request, code string) (*casdoorProfile, error) {
@@ -615,35 +521,6 @@ func (h *AuthHandler) exchangeCasdoorProfile(r *http.Request, code string) (*cas
 		return nil, fmt.Errorf("SSO profile missing email")
 	}
 	return profile, nil
-}
-
-// Refresh credentials are opaque, hashed at rest, expire, and rotate on use.
-func (h *AuthHandler) createRefreshToken(r *http.Request, userID int) (string, error) {
-	token, err := auth.GenerateRefreshToken()
-	if err != nil {
-		return "", err
-	}
-	token = "sb_rt_" + token
-	if err := h.DB.CreateAccountToken(r.Context(), userID, hashToken(token), "refresh", time.Now().Add(30*24*time.Hour)); err != nil {
-		return "", err
-	}
-	return token, nil
-}
-
-func (h *AuthHandler) writeOAuthTokenResponse(w http.ResponseWriter, r *http.Request, userID int, email string) {
-	token, err := h.AuthService.GenerateToken(userID, email)
-	if err != nil {
-		respondError(w, http.StatusInternalServerError, "Failed to generate token", nil)
-		return
-	}
-	refresh, err := h.createRefreshToken(r, userID)
-	if err != nil {
-		respondError(w, http.StatusInternalServerError, "Failed to generate refresh token", nil)
-		return
-	}
-	respondJSON(w, http.StatusOK, oauthTokenResponse{
-		AccessToken: token, RefreshToken: refresh, TokenType: "Bearer", ExpiresIn: int(h.AuthService.TokenDuration().Seconds()),
-	})
 }
 
 // ---- HTML login page ----

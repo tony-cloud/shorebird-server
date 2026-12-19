@@ -88,6 +88,9 @@
             <a href="#organizations" data-page="organizations">
                 <span class="nav-icon">🏢</span> Organizations
             </a>
+            <a href="/account" data-page="account">
+                <span class="nav-icon">👤</span> Account
+            </a>
             <a href="#settings" data-page="settings">
                 <span class="nav-icon">⚙️</span> Settings
             </a>
@@ -103,7 +106,7 @@
         <div class="top-bar">
             <h2 id="pageTitle">Dashboard</h2>
             <div class="user-info">
-                <span id="currentUserEmail">—</span>
+                <a id="currentUserEmail" href="/account" data-route>—</a>
                 <button class="btn-sm" id="logoutBtn" title="Sign out">Sign Out</button>
             </div>
         </div>
@@ -165,6 +168,31 @@
                 <div class="card-header"><h3>Organization Members</h3></div>
                 <div class="card-body" id="organizationMembersTable"></div>
             </div>
+            <div class="card" id="serviceAccountsCard" hidden>
+                <div class="card-header"><h3 id="serviceAccountsTitle">Service Accounts</h3></div>
+                <div class="card-body credential-table" id="serviceAccountsTable" aria-live="polite"></div>
+            </div>
+        </section>
+
+        <section id="page-account" class="page-section">
+            <div class="card">
+                <div class="card-header">
+                    <h3>Active Sessions</h3>
+                    <a class="btn btn-outline" href="/account/api-keys" data-route>Personal API Keys</a>
+                </div>
+                <div class="card-body credential-table" id="sessionsTable" aria-live="polite"></div>
+            </div>
+        </section>
+
+        <section id="page-api-keys" class="page-section">
+            <div class="card">
+                <div class="card-header">
+                    <h3 id="keysTitle">Personal API Keys</h3>
+                    <button class="btn btn-primary" id="newKeyBtn" disabled>+ New API Key</button>
+                </div>
+                <div class="card-body credential-table" id="keysTable" aria-live="polite"></div>
+            </div>
+            <a class="btn btn-outline" data-route href="/account" id="keysBackLink">Back to Account</a>
         </section>
 
         <section id="page-app-detail" class="page-section">
@@ -253,18 +281,9 @@
                 </div>
             </div>
             <div class="card" style="margin-top:20px;">
-                <div class="card-header"><h3>API Token</h3></div>
-                <div class="card-body" style="padding:24px;">
-                    <p style="font-size:14px;color:var(--text-secondary);margin-bottom:12px;">
-                        Use this token to authenticate the Shorebird CLI:
-                    </p>
-                    <div class="form-group">
-                        <input type="text" id="apiTokenDisplay" readonly
-                               style="font-family:var(--mono);font-size:13px;cursor:pointer;"
-                               onclick="this.select();document.execCommand('copy')"
-                               title="Click to copy">
-                    </div>
-                    <p class="form-hint">Click the token to copy. Set as <code>SHOREBIRD_TOKEN</code> env var.</p>
+                <div class="card-header">
+                    <h3>Personal API Keys</h3>
+                    <a class="btn btn-outline" href="/account/api-keys" data-route>Manage Keys</a>
                 </div>
             </div>
         </section>
@@ -401,6 +420,37 @@
     </div>
 </div>
 
+<dialog class="modal" id="keyDialog" aria-labelledby="keyDialogTitle">
+    <h3 id="keyDialogTitle">New API Key</h3>
+    <form id="createKeyForm">
+        <div class="form-group">
+            <label for="keyName">Name</label>
+            <input type="text" id="keyName" required autocomplete="off" autofocus>
+            <p class="form-hint">Use 1 to 64 characters.</p>
+        </div>
+        <div class="form-group">
+            <label for="keyDays">Expires in days</label>
+            <input type="number" id="keyDays" min="1" max="365" step="1" placeholder="365">
+            <p class="form-hint">Enter 1 to 365 days. Leave blank for 365 days.</p>
+        </div>
+        <label><input type="checkbox" id="keyNeverExpires"> Never expires</label>
+        <p class="key-error" role="alert" id="createKeyError"></p>
+        <div class="modal-actions">
+            <button type="button" class="btn btn-outline" id="cancelKeyBtn">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="createKeyBtn">Create Key</button>
+        </div>
+    </form>
+    <div id="createdKey" hidden>
+        <p>Copy this key now. You won’t be able to see it again.</p>
+        <code class="code" id="keySecret"></code>
+        <p id="copyKeyStatus" role="status"></p>
+        <div class="modal-actions">
+            <button type="button" class="btn btn-outline" id="closeKeyBtn">Close</button>
+            <button type="button" class="btn btn-primary" id="copyKeyBtn">Copy Key</button>
+        </div>
+    </div>
+</dialog>
 <script src="/web/js/app.js"></script>
+<script src="/web/js/account.js"></script>
 </body>
 </html>

@@ -95,7 +95,7 @@ func (s *BuildAssets) RecordRun(ctx context.Context, app uuid.UUID, org, actor i
 			return err
 		}
 		return tx.row(ctx, `INSERT INTO build_runs(app_id,actor,run_id,command,platform,outcome,dry_run,release_id,patch_id,record,upload_id,shared_by,created_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+ VALUES($1,NULLIF($2,0),$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
 			app.String(), actor, run.RunID, run.Command, run.Platform, run.Outcome, *run.DryRun, run.ReleaseID, run.PatchID, string(raw), uploadID, sharedBy, time.Now().Unix()).Scan(&id)
 	})
 	return id, err

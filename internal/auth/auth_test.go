@@ -68,3 +68,38 @@ func TestValidateTokenRejectsOversizedInputBeforeParsing(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionSigningIsIsolatedFromLegacyJWTs(t *testing.T) {
+	const secret = "test-secret"
+	service := NewService(secret, time.Hour)
+	if _, err := service.GenerateSessionToken(42, "user@example.test", ""); err == nil {
+		t.Fatal("empty session ID accepted")
+	}
+	token, err := service.GenerateSessionToken(42, "user@example.test", "session-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, err := NewService(secret, time.Hour).ValidateToken(token)
+	if err != nil || claims.SessionID != "session-id" || claims.IsConsole() {
+		t.Fatalf("unexpected session claims or origin: %v", err)
+	}
+	_, err = jwt.ParseWithClaims(token, &Claims{}, func(t *jwt.Token) (any, error) {
+		return []byte(secret), nil
+	}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer("shorebird-auth"))
+	if !errors.Is(err, jwt.ErrSignatureInvalid) {
+		t.Fatalf("legacy verifier should reject session signature, got %v", err)
+	}
+	for _, tc := range []struct {
+		sid string
+		key []byte
+	}{{"session-id", []byte(secret)}, {"", service.sessionSecret}} {
+		claims.SessionID = tc.sid
+		mismatched, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(tc.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = service.ValidateToken(mismatched); !errors.Is(err, jwt.ErrSignatureInvalid) {
+			t.Fatalf("mismatched key for sid %q, got %v", tc.sid, err)
+		}
+	}
+}

@@ -33,7 +33,8 @@ func (d *directoryReader) audit(q EnterpriseQuery) error {
 	switch q.Operation {
 	case "":
 	case "organization.member.add", "organization.member.update", "organization.member.remove", "enterprise.member.role",
-		"service_account.create", "service_account.update", "service_account.delete", "service_account.trust_rule.create", "service_account.trust_rule.delete":
+		"service_account.create", "service_account.update", "service_account.delete", "service_account.trust_rule.create", "service_account.trust_rule.delete",
+		"service_account.key.create", "service_account.key.revoke":
 		where("operation =", q.Operation)
 	default:
 		return DirectoryError("invalid_operation")

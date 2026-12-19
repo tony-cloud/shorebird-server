@@ -46,6 +46,7 @@ func (h directoryHandler) routes(r chi.Router) {
 	r.Post(account+"/trust-rules", h.service("create_rule"))
 	r.Delete(account+"/trust-rules/{ruleId}", h.service("delete_rule"))
 	r.Get(account+"/keys", h.service("keys"))
+	r.Post(account+"/keys", h.service("create_key"))
 	r.Delete(account+"/keys/{keyId}", h.service("revoke_key"))
 }
 

@@ -82,7 +82,11 @@ func (h buildHandler) createRun(w http.ResponseWriter, r *http.Request) {
 			url = h.session(upload)
 		}
 	}
-	id, err := h.db.BuildAssets().RecordRun(r.Context(), app.ID, app.OrganizationID, middleware.GetClaims(r).UserID, run, upload, sharedBy)
+	var actor int
+	if claims := middleware.GetClaims(r); claims != nil {
+		actor = claims.UserID
+	}
+	id, err := h.db.BuildAssets().RecordRun(r.Context(), app.ID, app.OrganizationID, actor, run, upload, sharedBy)
 	if err != nil {
 		buildRunError(w, err, "build_run_create_error")
 		return

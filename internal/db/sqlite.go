@@ -269,9 +269,9 @@ func (s *SqliteStore) GetAppByIDString(ctx context.Context, appID string) (*AppR
 	}
 	return s.GetAppByID(ctx, id)
 }
-func (s *SqliteStore) DeleteApp(ctx context.Context, appID uuid.UUID) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM apps WHERE id = ?`, appID.String())
-	return err
+func (s *SqliteStore) DeleteApp(ctx context.Context, appID uuid.UUID, orgID int) error {
+	var found int
+	return s.db.QueryRowContext(ctx, deleteAppSQL, appID.String(), orgID).Scan(&found)
 }
 func (s *SqliteStore) UpdateAppOrganization(ctx context.Context, appID uuid.UUID, orgID int) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE apps SET organization_id = ?, updated_at = ? WHERE id = ?`, orgID, rfcNow(), appID.String())
@@ -750,6 +750,7 @@ func (s *SqliteStore) migrate(ctx context.Context) error {
 		s.migrateCrashReporting,
 		s.migrateDirectory,
 		s.migrateAccounts,
+		s.migrateIdentity,
 	} {
 		if err := migrate(ctx); err != nil {
 			return err

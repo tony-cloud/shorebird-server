@@ -1,8 +1,11 @@
 package auth
 
 import (
+	"crypto/hkdf"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -17,20 +20,35 @@ const MaxTokenLength = 8 * 1024
 // Service handles JWT token creation and validation.
 type Service struct {
 	jwtSecret     []byte
+	sessionSecret []byte
 	tokenDuration time.Duration
 }
 
 // Claims represents the JWT claims.
 type Claims struct {
 	jwt.RegisteredClaims
-	UserID int    `json:"user_id"`
-	Email  string `json:"email"`
-	Aud    string `json:"aud"`
+	UserID         int    `json:"user_id"`
+	Email          string `json:"email"`
+	Aud            string `json:"aud"`
+	SessionID      string `json:"sid,omitempty"`
+	Origin         string `json:"-"`
+	PresentedAsKey bool   `json:"-"`
+}
+
+// IsConsole relies on server-side session state, never a client-provided origin.
+func (c *Claims) IsConsole() bool {
+	return c != nil && c.SessionID != "" && c.Origin == "console" && !c.PresentedAsKey
 }
 
 // NewService creates a new auth service.
 func NewService(jwtSecret string, tokenDuration time.Duration) *Service {
+	// Pre-session servers cannot check revocation. A rollback must fail closed.
+	sessionSecret, err := hkdf.Key(sha256.New, []byte(jwtSecret), nil, "shorebird-server/session-jwt/v1", sha256.Size)
+	if err != nil {
+		panic(err) // The output size is fixed at one SHA-256 block.
+	}
 	return &Service{
+		sessionSecret: sessionSecret,
 		jwtSecret:     []byte(jwtSecret),
 		tokenDuration: tokenDuration,
 	}
@@ -41,6 +59,18 @@ func (s *Service) TokenDuration() time.Duration { return s.tokenDuration }
 
 // GenerateToken creates a new JWT for the given user.
 func (s *Service) GenerateToken(userID int, email string) (string, error) {
+	return s.signToken(userID, email, "", s.jwtSecret)
+}
+
+// GenerateSessionToken binds an access token to a revocable login.
+func (s *Service) GenerateSessionToken(userID int, email, sid string) (string, error) {
+	if sid == "" {
+		return "", jwt.ErrTokenMalformed
+	}
+	return s.signToken(userID, email, sid, s.sessionSecret)
+}
+
+func (s *Service) signToken(userID int, email, sid string, key []byte) (string, error) {
 	now := time.Now()
 	claims := Claims{
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -50,14 +80,15 @@ func (s *Service) GenerateToken(userID int, email string) (string, error) {
 			ExpiresAt: jwt.NewNumericDate(now.Add(s.tokenDuration)),
 			ID:        generateID(),
 		},
-		UserID: userID,
-		Email:  email,
-		Aud:    "shorebird",
+		UserID:    userID,
+		SessionID: sid,
+		Email:     email,
+		Aud:       "shorebird",
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	token.Header["kid"] = "shorebird-self-hosted"
-	return token.SignedString(s.jwtSecret)
+	return token.SignedString(key)
 }
 
 // ValidateToken parses and validates a JWT token string.
@@ -67,6 +98,9 @@ func (s *Service) ValidateToken(tokenStr string) (*Claims, error) {
 	}
 
 	token, err := jwt.ParseWithClaims(tokenStr, &Claims{}, func(t *jwt.Token) (interface{}, error) {
+		if t.Claims.(*Claims).SessionID != "" {
+			return s.sessionSecret, nil
+		}
 		return s.jwtSecret, nil
 	}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer("shorebird-auth"))
 	if err != nil {
@@ -79,6 +113,39 @@ func (s *Service) ValidateToken(tokenStr string) (*Claims, error) {
 	}
 
 	return claims, nil
+}
+
+// ParseBearer returns either signed claims or a digest for opaque key lookup.
+// Older clients also sent signed JWTs with the API key prefix.
+func (s *Service) ParseBearer(header string) (*Claims, string, error) {
+	if len(header) > MaxTokenLength+len("Bearer sb_api_") {
+		return nil, "", jwt.ErrTokenMalformed
+	}
+	parts := strings.Fields(header)
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+		return nil, "", jwt.ErrTokenMalformed
+	}
+	token, wrapped := strings.CutPrefix(parts[1], "sb_api_")
+	if wrapped && len(token) == 64 {
+		if _, err := hex.DecodeString(token); err == nil {
+			return nil, TokenHash(parts[1]), nil
+		}
+	}
+	if strings.Count(token, ".") != 2 {
+		return nil, "", jwt.ErrTokenMalformed
+	}
+	claims, err := s.ValidateToken(token)
+	if err != nil {
+		return nil, "", err
+	}
+	claims.PresentedAsKey = wrapped
+	return claims, "", nil
+}
+
+// TokenHash hashes the entire credential, including any prefix.
+func TokenHash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
 }
 
 // GenerateRefreshToken creates a random refresh token.

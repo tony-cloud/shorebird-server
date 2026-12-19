@@ -311,3 +311,25 @@ tbody tr:last-child td { border-bottom: none; }
     color: var(--primary); border-bottom-color: var(--primary); font-weight: 600;
 }
 .tab-bar button:hover { color: var(--text); }
+
+/* ---- Account and API keys ---- */
+#currentUserEmail { color: var(--primary-dark); overflow-wrap: anywhere; }
+.credential-table { overflow-x: auto; }
+.credential-table td { overflow-wrap: anywhere; min-width: 110px; }
+.credential-table .form-hint { color: var(--text-secondary); max-width: 320px; }
+#keyDialog {
+    margin: auto; border: 0; color: var(--text); font-size: 14px;
+    width: calc(100% - 32px);
+}
+#keyDialog::backdrop { background: rgba(15,23,42,.5); }
+#keyDialog .form-hint { color: var(--text-secondary); }
+#keyDialog input:disabled { background: var(--bg); }
+#keySecret {
+    display: block; padding: 12px; margin: 16px 0;
+    overflow-wrap: anywhere; user-select: all;
+}
+.key-error { color: #991b1b; margin-top: 8px; }
+.btn:disabled { opacity: .6; cursor: default; }
+@media (max-width: 768px) {
+    .top-bar, .top-bar .user-info, .card-header { flex-wrap: wrap; gap: 10px; }
+}

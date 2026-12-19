@@ -32,10 +32,15 @@ const api = {
         if (body) opts.body = JSON.stringify(body);
         const res = await fetch(url, opts);
         if (res.status === 204) return null;
+        if (res.status === 401 && opts.headers.Authorization === `Bearer ${state.token}`) {
+            logout();
+            throw new Error('Unauthorized');
+        }
         const data = await res.json();
         if (!res.ok) {
-            if (res.status === 401) { logout(); throw new Error('Unauthorized'); }
-            throw new Error(data.message || 'Request failed');
+            const error = new Error(data.message || 'Request failed');
+            error.status = res.status;
+            throw error;
         }
         return data;
     },
@@ -47,16 +52,18 @@ const api = {
 };
 
 // ---- Navigation ----
-function navigate(page) {
+function navigate(page, service) {
+    clearCredentialView();
     document.querySelectorAll('.page-section').forEach(s => s.classList.remove('active'));
     const section = document.getElementById(`page-${page}`);
     if (section) section.classList.add('active');
 
     document.querySelectorAll('#sidebarNav a').forEach(a => a.classList.remove('active'));
-    const link = document.querySelector(`#sidebarNav a[data-page="${page}"]`);
+    const active = page === 'api-keys' ? (service ? 'organizations' : 'account') : page;
+    const link = document.querySelector(`#sidebarNav a[data-page="${active}"]`);
     if (link) link.classList.add('active');
 
-    const titles = { dashboard: 'Dashboard', apps: 'Apps', users: 'Users', organizations: 'Organizations', settings: 'Settings' };
+    const titles = { dashboard: 'Dashboard', apps: 'Apps', users: 'Users', organizations: 'Organizations', settings: 'Settings', account: 'Account', 'api-keys': 'API Keys' };
     document.getElementById('pageTitle').textContent = titles[page] || page;
 
     if (page === 'dashboard') loadDashboard();
@@ -64,6 +71,24 @@ function navigate(page) {
     if (page === 'users') loadUsers();
     if (page === 'organizations') loadOrganizations();
     if (page === 'settings') loadSettings();
+    if (page === 'account' || page === 'api-keys') openCredentialView(page, service);
+}
+
+function showCurrentRoute() {
+    if (!state.token || !state.user) return;
+    if (state.mustChangePassword || state.user.must_change_password) {
+        navigate('settings');
+        openModal('forcePasswordOverlay');
+        return;
+    }
+    const path = location.pathname;
+    if (path === '/account') return navigate('account');
+    if (path === '/account/api-keys') return navigate('api-keys');
+    const service = path.match(/^\/orgs\/([1-9]\d*)\/settings\/service-accounts\/([1-9]\d*)$/);
+    if (service) return navigate('api-keys', { orgId: service[1], accountId: service[2] });
+    const hash = location.hash.slice(1);
+    const page = Array.from(document.querySelectorAll('#sidebarNav a')).find(a => a.dataset.page === hash);
+    navigate(page ? hash : 'dashboard');
 }
 
 // ---- Toast Notifications ----
@@ -80,14 +105,16 @@ function showToast(message, type) {
 function openModal(id) { document.getElementById(id).classList.add('active'); }
 function closeModal(id) { document.getElementById(id).classList.remove('active'); }
 
-function confirmAction(title, message, callback) {
+function confirmAction(title, message, callback, label = 'Delete') {
     document.getElementById('confirmTitle').textContent = title;
     document.getElementById('confirmMessage').textContent = message;
+    document.getElementById('confirmBtn').textContent = label;
     state.confirmCallback = callback;
     openModal('confirmModal');
 }
 function executeConfirm() {
     if (state.confirmCallback) state.confirmCallback();
+    state.confirmCallback = null;
     closeModal('confirmModal');
 }
 
@@ -99,12 +126,7 @@ async function login(email, password) {
     localStorage.setItem('shorebird_token', data.token);
     await loadCurrentUser();
     showApp();
-    if (state.mustChangePassword || state.user.must_change_password) {
-        navigate('settings');
-        openModal('forcePasswordOverlay');
-    } else {
-        navigate('dashboard');
-    }
+    showCurrentRoute();
 }
 
 async function loadPublicSettings() {
@@ -119,22 +141,20 @@ async function loadPublicSettings() {
 }
 
 function logout() {
+    clearCredentialView();
     state.token = null;
     state.user = null;
+    state.mustChangePassword = false;
     state.apps = [];
+    document.getElementById('loginPassword').value = '';
     localStorage.removeItem('shorebird_token');
     document.getElementById('appContainer').classList.remove('active');
     document.getElementById('loginPage').style.display = 'flex';
 }
 
 async function loadCurrentUser() {
-    try {
-        state.user = await api.get('/users/me');
-        document.getElementById('currentUserEmail').textContent = state.user.email || '-';
-        if (state.user.must_change_password) setTimeout(() => openModal('forcePasswordOverlay'), 0);
-    } catch (e) {
-        state.user = { email: 'admin' };
-    }
+    state.user = await api.get('/users/me');
+    document.getElementById('currentUserEmail').textContent = state.user.email || '-';
 }
 
 function showApp() {
@@ -345,8 +365,6 @@ async function loadSettings() {
             <div class="info-value">1.0.0</div>
         </div>
     `;
-
-    document.getElementById('apiTokenDisplay').value = state.token || 'Not authenticated';
 }
 
 // ---- Helpers ----
@@ -452,7 +470,8 @@ async function loadOrganizations() {
                 escapeHtml(m.organization.organization_type),
                 `<span class="badge badge-info">${escapeHtml(m.role)}</span>`,
                 `<button class="btn btn-ghost" onclick="loadOrganizationMembers(${m.organization.id})">Members</button>
-                 <button class="btn btn-ghost" onclick="openAddOrgUserModal(${m.organization.id})">Add user</button>`,
+                 <button class="btn btn-ghost" onclick="openAddOrgUserModal(${m.organization.id})">Add user</button>
+                 ${['owner', 'admin'].includes(m.role) ? `<button class="btn btn-ghost" onclick="loadServiceAccounts(${m.organization.id})">Service accounts</button>` : ''}`,
             ])
         );
         loadOrganizationMembers(state.organizations[0].organization.id);
@@ -533,7 +552,6 @@ async function loadSettings() {
         <div class="info-item"><div class="info-label">Database Backend</div><div class="info-value"><span class="badge badge-success">${backendInfo.database}</span></div></div>
         <div class="info-item"><div class="info-label">Current User</div><div class="info-value">${escapeHtml(state.user?.email || '-')}</div></div>
     `;
-    document.getElementById('apiTokenDisplay').value = state.token || 'Not authenticated';
 
     try {
         const resp = await api.get('/admin/settings');
@@ -655,7 +673,7 @@ document.addEventListener('DOMContentLoaded', () => {
             closeModal('forcePasswordOverlay');
             document.getElementById('forcePasswordForm').reset();
             showToast('Password updated', 'success');
-            navigate('dashboard');
+            showCurrentRoute();
         } catch (err) {
             showToast(err.message || 'Failed to update password', 'error');
         }
@@ -696,20 +714,21 @@ document.addEventListener('DOMContentLoaded', () => {
         );
     });
 
-    // Sidebar navigation
-    document.querySelectorAll('#sidebarNav a').forEach(link => {
-        link.addEventListener('click', e => {
-            e.preventDefault();
-            const page = link.dataset.page;
-            navigate(page);
-            window.location.hash = page;
-        });
+    document.addEventListener('click', e => {
+        const link = e.target.closest('#sidebarNav a, a[data-route]');
+        if (!link || e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+        e.preventDefault();
+        const href = link.getAttribute('href');
+        history.pushState(null, '', href.startsWith('#') ? '/' + href : href);
+        showCurrentRoute();
     });
+    window.addEventListener('popstate', showCurrentRoute);
 
-    // Logout
-    document.getElementById('logoutBtn').addEventListener('click', () => {
-        logout();
-        window.location.hash = '';
+    document.getElementById('logoutBtn').addEventListener('click', signOut);
+
+    // Casdoor returns to / in the same tab.
+    document.getElementById('ssoLoginBtn').addEventListener('click', () => {
+        sessionStorage.setItem('shorebird_return_path', location.pathname);
     });
 
     // Close modals on overlay click
@@ -721,15 +740,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Auto-login if token exists
     if (state.token) {
+        const path = sessionStorage.getItem('shorebird_return_path');
+        sessionStorage.removeItem('shorebird_return_path');
+        if (location.pathname === '/' && /^\/(account(\/api-keys)?|orgs\/\d+\/settings\/service-accounts\/\d+)$/.test(path)) {
+            history.replaceState(null, '', path);
+        }
         loadCurrentUser().then(() => {
             showApp();
-            if (state.user.must_change_password) {
-                navigate('settings');
-                openModal('forcePasswordOverlay');
-            } else {
-                const page = window.location.hash.replace('#', '') || 'dashboard';
-                navigate(page);
-            }
+            showCurrentRoute();
         }).catch(() => {
             logout();
         });

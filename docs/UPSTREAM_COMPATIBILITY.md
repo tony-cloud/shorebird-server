@@ -2,7 +2,7 @@
 
 This guide uses Shorebird CLI 1.6.159 (`9cbfa1ae`) as the reference for
 management requests. The [OpenAPI reference](../internal/api/handlers/openapi.yaml)
-lists the routes and payloads. Paths below start at `/api/v1`. App operations
+lists the routes and payloads. Management paths start at `/api/v1`. Paths starting with `/auth` are absolute. App operations
 are relative to `/apps/{appId}` unless otherwise specified.
 
 ## Accounts and access
@@ -14,11 +14,39 @@ are relative to `/apps/{appId}` unless otherwise specified.
 - Organization members can view apps. Organization admins and global admins
   can manage them. The API reports a local read-only member as `viewer`.
   Organization admins can rename their organization. For enterprise
-  membership, audit access, service accounts, trust rules and key revocation,
+  membership, audit access, service accounts, trust rules and API keys,
   see [Enterprise directory](ENTERPRISE_DIRECTORY.md).
 - There is no billing provider. Plan lookup, billing portal creation and
   overage changes return `501 billing_unavailable`. Send profile edits
   separately from billing changes.
+
+### Sessions and personal keys
+
+Open `/account` in the console to review live sessions or sign out a device.
+Open `/account/api-keys` to issue or revoke a personal key. A human CLI login
+can list sessions and personal keys with `GET /auth/api/sessions` and
+`GET /auth/api/api-keys`. Only a console login can change them. API keys
+cannot use these routes or refresh a login. For CI, see
+[service account roles and key management](ENTERPRISE_DIRECTORY.md#service-accounts).
+
+JSON password login and web SSO start console sessions. Exchanging a CLI
+authorization code starts a CLI session, including when SSO completes login.
+Form refresh at `POST /auth/token` and JSON refresh at `POST /auth/refresh`
+rotate the refresh token for the same session. Save the replacement token.
+Refresh extends the lifetime by 30 days and preserves the original login type.
+
+To sign out a CLI session, send its latest refresh token as the form field
+`token` to `POST /auth/revoke`. Unknown or previously revoked tokens also
+return 200. A console login can send `DELETE /auth/api/sessions/{id}` for
+any of its user's sessions or use `current` for itself. Revocation immediately
+invalidates that session's access and refresh tokens. Other logins stay active.
+
+Pre-upgrade JWTs without a session ID still work until expiry and have no
+current session to revoke. Renewing one or exchanging an unused pre-upgrade
+refresh token creates a legacy session. Sign in again through the console
+to manage credentials. Older `sb_api_<JWT>` aliases still work on compatible
+routes. The prefix does not hide the JWT or give it a separate lifetime.
+A wrapped JWT cannot perform console actions or renew a console session.
 
 ## Apps and releases
 
