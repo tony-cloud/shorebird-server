@@ -15,7 +15,7 @@ import (
 // FileInstaller replaces the server executable in place. The new image is
 // staged next to the executable (same filesystem), verified against the signed
 // manifest, probed with --version and swapped with two renames under a durable
-// journal. The previous image is kept as <executable>.previous-<nanos>.
+// journal. The backup name records the installed image's policy generation.
 type FileInstaller struct {
 	Executable     string
 	CurrentVersion string
@@ -88,7 +88,7 @@ func (i FileInstaller) Install(ctx context.Context, source Source, release *Rele
 	if err != nil {
 		return errors.New("install_failed")
 	}
-	backupName := filepath.Base(i.Executable) + fmt.Sprintf(".previous-%d", time.Now().UnixNano())
+	backupName := i.policyBackupPrefix() + fmt.Sprint(time.Now().UnixNano())
 	backup := filepath.Join(filepath.Dir(i.Executable), backupName)
 	txn := &transaction{State: statePrepared, Previous: backupName, OldVersion: i.CurrentVersion, NewVersion: release.Version, OldHash: oldHash, NewHash: newHash}
 	if err = i.saveTransaction(txn); err != nil {
@@ -215,7 +215,8 @@ func (i FileInstaller) ManualRollback() error {
 }
 
 func (i FileInstaller) manualRollbackJournal(txn *transaction) bool {
-	return (txn.State == stateTrial || txn.State == stateHealthy) && i.CurrentVersion != "" && txn.NewVersion == i.CurrentVersion && txn.OldVersion != ""
+	return (txn.State == stateTrial || txn.State == stateHealthy) && i.CurrentVersion != "" &&
+		txn.NewVersion == i.CurrentVersion && txn.OldVersion != "" && i.compatibleBackup(txn.Previous)
 }
 
 func (i FileInstaller) restorePrevious(txn *transaction, old string) error {

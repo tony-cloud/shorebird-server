@@ -28,7 +28,7 @@ Supported platforms (asset names): `shorebird-server-linux-amd64`,
 
 The executable's directory must be writable by the service account: the new
 image is staged there (same filesystem, atomic rename), and the journal
-`<executable>.update.json`, the previous image `<executable>.previous-<nanos>`
+`<executable>.update.json`, the previous image `<executable>.previous-policy1-<nanos>`
 and `VERSION` live next to it. Recommended Linux layout (see
 `deploy/systemd/shorebird-server.service`):
 
@@ -168,7 +168,7 @@ core is in maintenance the installer uses the maintenance route instead.
    probed with `--version` (15 s, supervisor variables removed); it must print
    exactly the signed version (`binary_version_mismatch` otherwise).
 2. The journal `<executable>.update.json` is written as `prepared` with both
-   SHA-256 hashes, the executable is renamed to `.previous-<nanos>`, the staged
+   SHA-256 hashes, the executable is renamed to `.previous-policy1-<nanos>`, the staged
    image renamed into place, and the journal set to `trial`. `VERSION` follows.
    An interruption at any point is resolved at the next start by comparing the
    installed hash with the journal.
@@ -184,7 +184,7 @@ core is in maintenance the installer uses the maintenance route instead.
    A newer signed version clears this by installing normally.
 5. After `SERVER_UPDATE_TRIAL_SECONDS` of continuous health the journal becomes
    `healthy`. From then on a failure is restarted with capped backoff
-   (1 s … 60 s), not rolled back; manual rollback stays available.
+   (1 s … 60 s). Manual rollback requires a compatible backup.
 6. Outside a trial a child in maintenance (below) is kept alive; an updated
    image in maintenance still has to become healthy within the startup timeout.
 7. An operator stop (SIGTERM/SIGINT) is forwarded to the child; it shuts down
@@ -195,16 +195,38 @@ matches neither hash: the journal is moved to `<journal>.stale-<unix>`
 (`update_journal_archived`) and the server starts. An unfinished `trial` with
 an unknown image refuses to start (`UPDATE_JOURNAL_INVALID`, see Maintenance).
 
-**Database caveat.** A rollback replaces only the binary. Migrations of the
-newer version stay applied; release migrations must remain compatible with the
-previous binary (additive only). Take a database backup before installing a
-release with data migrations if a rollback must stay possible. Updates never
-touch the database themselves.
+### Database compatibility
+
+Back up the database before upgrading. Use one server as the only writer
+during this transition. Stop other writers and do not run a mixed-version
+fleet against the same database. The watchdog restores only the executable.
+Database migrations stay applied.
+
+Older servers can open the migrated database but ignore app archives,
+rollout limits and platform-specific patch numbers. Their backups have names
+like `<executable>.previous-<nanos>`. When upgrading from one of these servers,
+the server pauses writes until the supervisor records `healthy`
+for that exact trial. A failed trial can still restore the old binary safely.
+Reads, health probes, device patch checks and events, device key and authority
+requests, login, token refresh and updater controls remain available. Other
+mutations return `503 update_trial_in_progress` with `Retry-After`.
+
+Stopping the server or disabling supervision leaves a pending trial in place.
+Resume supervised operation to finish the trial. If writes stay paused,
+check the supervisor log and the journal next to the executable. An unreadable
+or invalid journal also blocks writes. Restore its permissions or recover the
+matching journal and images from backup, then restart the service. Removing
+a pending journal discards the watchdog's rollback protection.
+
+The server never offers an untagged backup for manual rollback. To downgrade
+to a legacy version, stop the service and restore both the old binary and its
+matching pre-upgrade database backup. Backups tagged `policy1` support these
+policies, so upgrades within that generation allow writes throughout the trial.
 
 ## Manual rollback
 
-While `rollback_version` is reported (journal `trial` or `healthy`, previous
-image present), `POST /api/v1/admin/server/update/rollback` restores it. The
+While `rollback_version` is reported (journal `trial` or `healthy`, compatible
+previous image present), `POST /api/v1/admin/server/update/rollback` restores it. The
 request names the current and the previous version (`409 rollback_conflict`
 before any password check), then re-authenticates with the administrator's
 **current password**: shorebird-server tokens do not distinguish an interactive

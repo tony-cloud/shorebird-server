@@ -176,7 +176,7 @@ func runCore(ctx context.Context, env *coreEnv) (exitCode int, fail *startupFail
 	addr := fmt.Sprintf("%s:%s", cfg.Server.Host, cfg.Server.Port)
 	srv := &http.Server{
 		Addr:         addr,
-		Handler:      handler,
+		Handler:      env.guardTrialWrites(handler),
 		ReadTimeout:  cfg.Server.ReadTimeout,
 		WriteTimeout: cfg.Server.WriteTimeout,
 		IdleTimeout:  60 * time.Second,
