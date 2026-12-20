@@ -859,7 +859,106 @@ func (f *serviceFixture) lifecycle(t *testing.T) {
 	f.call(t, "POST", "/api/v1/patches/key-challenges", "", f.challengeBody(action, reassigned, keyID), 403)
 
 }
+func (f *serviceFixture) assignmentRevocation(t *testing.T) {
+	base := f.check(t, 200)["grant"].(obj)
+	f.enroll(t)
+	patch := f.patch(t, "A", "0")
+	next := clone(f.delegation)
+	next["generation"] = "2"
+	next["revoked_key_ids"] = []any{f.artifact.id}
+	replacement := newSigner(t)
+	entry := elems(next["roles"].(obj)["patch-artifact"])[0]
+	for k, v := range replacement.entry() {
+		entry[k] = v
+	}
+	addSignerHistory(next, replacement.id, "patch-artifact")
+	revoke := clone(f.cas)
+	revoke["trust"] = f.trust
+	revoke["packages"] = []any{}
+	revoke["delegation"] = f.root.env("update-delegation", next)
+
+	// Pause before acquiring the release lock so either backend can commit
+	// the competing request while the first handler is still running.
+	pause := func(at int, method, path string, body obj, want int) func() obj {
+		t.Helper()
+		ready, resume := make(chan struct{}), make(chan struct{})
+		f.fault.inject(at, func(ctx context.Context, id int, callback func(*db.AuthorityTx) error) error {
+			close(ready)
+			select {
+			case <-resume:
+				return f.db.AuthorityTransaction(ctx, id, callback)
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+		var status int
+		var raw []byte
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			status, raw = f.request(t, method, path, f.owner, "application/json", data(body))
+		}()
+		finish := sync.OnceFunc(func() {
+			close(resume)
+			<-done
+		})
+		t.Cleanup(finish)
+		select {
+		case <-ready:
+		case <-done:
+			t.Fatalf("%s returned %d before transaction %d", path, status, at)
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s did not reach transaction %d", path, at)
+		}
+		return func() obj {
+			t.Helper()
+			finish()
+			if status != want {
+				t.Fatalf("%s returned %d, want %d", path, status, want)
+			}
+			return readObj(string(raw))
+		}
+	}
+
+	// Admission has verified the new delegation but has yet to publish it.
+	commitRevocation := pause(2, "PUT", f.path+"/update-authority", revoke, 200)
+	path := f.path + "/selections"
+	assign := f.assignBody(base, "pro", patch.cap)
+	receipt := f.call(t, "POST", path, f.owner, assign, 200)
+	paid := f.check(t, 200)
+	grant := paid["grant"].(obj)
+	if !same(grant, receipt["grant"]) || grant["statement_sha256"] != patch.digest {
+		t.Fatal("assignment did not commit under the original authority")
+	}
+	key := val(paid["delivery"].(obj)["encryption"].(obj), "key_id")
+	challenge := f.call(t, "POST", "/api/v1/patches/key-challenges", "", f.challengeBody("native-key", grant, key), 200)
+	proof := f.proof(t, challenge["challenge"].(obj))
+	commitAssignment := pause(1, "POST", path, f.assignBody(grant, "pro", patch.cap), 409)
+	commitRevocation()
+	if commitAssignment()["code"] != "authority_conflict" {
+		t.Fatal("pending assignment did not reject the stale generation")
+	}
+	f.call(t, "POST", "/api/v1/patches/key-redemptions", "", proof, 403)
+	if !same(f.call(t, "POST", path, f.owner, assign, 200), receipt) {
+		t.Fatal("historical assignment receipt changed")
+	}
+	current := f.check(t, 200)
+	free := current["grant"].(obj)
+	digest := v3.Hash(v3.Canonical(next))
+	if current["delivery"] != nil || free["statement_sha256"] != nil || free["generation"] != "2" || free["delegation_sha256"] != digest || free["descriptor"].(obj)["epoch"] != "1" {
+		t.Fatal("revocation did not reset the assignment to BASE under the new authority")
+	}
+	f.cas = obj{"expected_generation": "2", "expected_delegation_sha256": digest}
+	if f.call(t, "POST", path, f.owner, f.assignBody(free, "pro", patch.cap), 403)["code"] != "signer_revoked" {
+		t.Fatal("current authority did not reject the revoked artifact signer")
+	}
+	if !same(f.check(t, 200)["grant"], free) {
+		t.Fatal("rejected reassignment changed BASE")
+	}
+}
+
 func TestV3ServiceSQLite(t *testing.T) {
+	t.Run("assignment_revocation", func(t *testing.T) { newServiceFixture(t, newAPIFixture(t), true).assignmentRevocation(t) })
 	t.Run("release_admission", func(t *testing.T) { newServiceFixture(t, newAPIFixture(t), true).releaseAdmission(t) })
 	t.Run("upload_retry", func(t *testing.T) { newServiceFixture(t, newAPIFixture(t), true).artifactUploadRetry(t) })
 	for _, native := range []bool{true, false} {
@@ -874,7 +973,7 @@ func TestV3ServicePostgres(t *testing.T) {
 		}
 		t.Skip("set SHOREBIRD_TEST_POSTGRES_DSN to a disposable database")
 	}
-	for _, run := range []string{"release_admission", "upload_retry", "native", "interpreter"} {
+	for _, run := range []string{"release_admission", "upload_retry", "assignment_revocation", "native", "interpreter"} {
 		t.Run(run, func(t *testing.T) {
 			ctx := context.Background()
 			conn := get(pgx.Connect(ctx, dsn))
@@ -895,6 +994,8 @@ func TestV3ServicePostgres(t *testing.T) {
 			}
 			f := newServiceFixture(t, newAPIFixtureForStore(t, store, ""), run != "interpreter")
 			switch run {
+			case "assignment_revocation":
+				f.assignmentRevocation(t)
 			case "release_admission":
 				f.releaseAdmission(t)
 			case "upload_retry":
