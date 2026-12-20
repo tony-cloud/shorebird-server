@@ -391,6 +391,9 @@ func TestVariantSelectionV2RegistrationGuards(t *testing.T) {
 	// Published bindings are readable with a read-only role, but cannot be mutated.
 	v.call(t, "GET", "/selection-scopes", v.reader, nil, 200)
 	v.call(t, "PUT", "/selection-scopes/ios/aarch64", v.reader, v.scopeBody, 403)
+	linked := clone(v.scopeBody)
+	linked["runtime_profile"] = "ios-aot-link"
+	v.call(t, "PUT", "/selection-scopes/ios/aarch64", v.owner, linked, 400)
 	v.call(t, "PUT", "/variants/free", v.reader, selection.Mapping{}, 403)
 	for _, body := range []string{`{"version":"null-protocol","selection_protocol":null}`, `{"version":"unknown-protocol","selection_protocol":4}`, `{"version":"fraction-protocol","selection_protocol":2.0}`, `{"version":"dup-protocol","selection_protocol":1,"selection_protocol":2}`} {
 		status, _ := v.request(t, "POST", "/api/v1/apps/"+v.app.ID.String()+"/releases", v.owner, "application/json", body)

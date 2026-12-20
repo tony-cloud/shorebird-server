@@ -227,7 +227,7 @@ func VerifyStatement(doc Object, a *Authority, now, nativeLimit int64, register,
 		p := s.Payload
 		t := a.Targets[p["target_id"].(string)]
 		require(t != nil && eq(p["release"], a.Payload["release"]) && eq(pick(p, targetScope...), pick(t, targetScope...)), "scope_mismatch")
-		if p["runtime_profile"] == "native-aot" {
+		if UsesNativeTransport(p) {
 			blob(p["artifact"].(Object), nativeLimit)
 		}
 		issued := number(p["issued_at"])

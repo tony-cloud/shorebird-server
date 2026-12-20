@@ -131,7 +131,7 @@ func fixtureCase(operation string, v Object) string {
 		r := must(Parse("authority-put", raw("request"), Admission))
 		release := fixtureObject("package/release.json")
 		for _, p := range objects(r["packages"]) {
-			for _, name := range []string{"native", "sibling", "interpreter"} {
+			for _, name := range []string{"native", "sibling", "interpreter", IOSAOTLink} {
 				t := fixtureObject("package/target-" + name + ".json")
 				if TargetID(release, t) == p["target_id"] {
 					proof := must(VerifyPackage(unbase(p["compiled_yaml"].(string), 80<<10, -1, base64.StdEncoding), release, t, opt))
@@ -219,6 +219,9 @@ func fixtureCase(operation string, v Object) string {
 		var base []byte
 		if operation == "native-delivery" {
 			base = raw("base")
+			if p["runtime_profile"] == IOSAOTLink {
+				require(Hash(base) == p["base_artifact_hash"], "artifact_unapproved")
+			}
 			s := openSigned("online-selection", doc("selection")).Payload
 			del := s["delivery"].(Object)
 			enc := del["encryption"].(Object)

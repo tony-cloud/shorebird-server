@@ -71,14 +71,17 @@ func (o *operation) prepare(tx *db.AuthorityTx) admission {
 			if !ok {
 				continue
 			}
-			var source, plat, hash string
+			var source, plat, arch, hash string
 			var size int64
-			e := tx.Row(`SELECT platform,hash,size,storage_key FROM release_artifacts WHERE release_id=$1 AND id=$2`, o.release.ID, num(id)).Scan(&plat, &hash, &size, &source)
+			e := tx.Row(`SELECT platform,arch,hash,size,storage_key FROM release_artifacts WHERE release_id=$1 AND id=$2`, o.release.ID, num(id)).Scan(&plat, &arch, &hash, &size, &source)
 			if db.NoRow(e) {
 				stop(v3.Error("scope_mismatch"))
 			}
 			stop(e)
 			need(plat == platform && hash == b["sha256"] && size == num(b["size"]), "scope_mismatch")
+			if t["runtime_profile"] == v3.IOSAOTLink {
+				need((pair[0] == "primary" && arch == "xcarchive") || (pair[0] == "supplement" && arch == "ios_supplement"), "scope_mismatch")
+			}
 			st.blobs = append(st.blobs, v3Blob{id, source, storage.ImmutableName("packages", hash), hash, size})
 		}
 		st.proofs[id] = obj{"release_artifact_id": p["release_artifact_id"], "supplement_artifact_id": p["supplement_artifact_id"], "yaml_digest": v3.Hash(yaml), "build_signer": proof.Manifest["signer_key_id"], "arches": proof.Arches, "native_limit": dec(proof.NativeLimit)}
@@ -286,7 +289,7 @@ func (o *operation) finalize() obj {
 	}
 	if !st.verified {
 		o.promoteBlob(st.b)
-		if st.s.Payload["runtime_profile"] != "native-aot" {
+		if !v3.UsesNativeTransport(st.s.Payload) {
 			r := readStored(o.r.Context(), o.svc.storage, st.b.final, st.b.size)
 			defer r.Close()
 			raw := get(io.ReadAll(io.LimitReader(r, st.b.size+1)))

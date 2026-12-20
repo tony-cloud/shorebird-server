@@ -37,6 +37,14 @@ The normal storage credentials need conditional PUT, read and stat access to the
 
 The OpenAPI document and frozen JSON Schema are served at `/api/v1/openapi.yaml` and `/api/v1/schemas/selection-v3.json`. Set `SHOREBIRD_TEST_POSTGRES_DSN` to a disposable PostgreSQL database and `SHOREBIRD_REQUIRE_POSTGRES=1` when running the service migration and concurrency gates.
 
+### Linked iOS AOT releases
+
+Use `ios-aot-link` for both the signed YAML `aot_patch_runtime_mode` and the v3 target's `runtime_profile`. Admission requires `hardened`, platform `ios`, architecture `aarch64`, an `xcarchive` primary and an `ios_supplement` supplement. Set `host_abi_hash` and `diversification_profile_id` to null in the signed scope. Omit `aot_patch_base_snapshot_hash` and `aot_patch_host_abi` from YAML. Leave structural updates and full replacement disabled.
+
+The publisher sets `base_artifact_hash` to the SHA-256 of the exact `ios_linker diff-base` output, the release data image followed by its text image. The signed statement uses format `ios-aot-link-vmcode-v1`, encryption `transport-aes-256-gcm` and a null `artifact_key_id`. Its `artifact` identifies the complete OSBVMC v1 file. Its `transport` identifies the bidiff/zstd bytes uploaded before delivery encryption. The signed native patch size limit applies to the reconstructed file, and the compressed transport limit is 128 MiB.
+
+The server verifies the signed scope and the uploaded package and transport digests. The publisher and updater check the reconstructed VMcode against the release. Configure `native_master` for this profile. A device needs a current assignment and a valid installation proof for the `native-key` challenge to obtain its delivery key.
+
 ### SQLite upgrades
 
 The SQLite migration archives rows left by a release deleted while foreign keys were disabled. Tables named `legacy_deleted_release_<source table>` retain each archived row's original column names, rowid and SQLite storage classes. Query `legacy_deleted_release_archive_summary` for the committed source table names, archive names and row counts. The service leaves the referenced storage objects, release-version reservations and object-key reservations in place. To inspect historical rows, open a backup of the database and query the archive table by the original ID. The service does not serve archive rows.

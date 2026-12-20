@@ -113,7 +113,7 @@ func (s *authorityFaultStore) AuthorityTransaction(ctx context.Context, id int, 
 type serviceFixture struct {
 	*apiFixture
 	fault                                                       *authorityFaultStore
-	path, appPath, base, tid, client, public, kid               string
+	path, appPath, base, tid, client, public, kid, runtime      string
 	release, target, trust, delegation, packageBody, cas, prior obj
 	root, build, artifact, online                               testSigner
 	install                                                     *ecdsa.PrivateKey
@@ -188,13 +188,27 @@ func (f *serviceFixture) parallel(t *testing.T, method, path, token string, b ob
 
 func (f *serviceFixture) compiledPackage(t *testing.T, release obj, primary, supplement []byte) (obj, []byte) {
 	t.Helper()
-	platform, arch, runtime := "linux", "x86_64", "native-aot"
+	mode := ""
+	if f.runtime == v3.IOSAOTLink {
+		mode = "aot_patch_runtime_mode: ios-aot-link\n"
+	}
+	return f.compiledPackageWithMode(t, release, primary, supplement, mode)
+}
+
+func (f *serviceFixture) compiledPackageWithMode(t *testing.T, release obj, primary, supplement []byte, mode string) (obj, []byte) {
+	t.Helper()
+	platform, arch := "linux", "x86_64"
+	base := []byte("base")
 	extra := "deployment_trust: linux-protected-deployment\n"
-	if f.native {
+	if f.runtime == v3.IOSAOTLink {
+		platform, arch = "ios", "aarch64"
+		extra = "deployment_trust: ios-signed-distribution\n" + mode + "native_patch_max_bytes: 1048576\n"
+		base = iosLinkContent(t, "base.bin")
+	} else if f.native {
 		root := get(os.ReadFile("../../../testdata/first-party-tls/certificates/update-ca.der"))
 		extra += "security_development_exceptions: false\nupdate_service_ca_der: " + base64.StdEncoding.EncodeToString(root) + "\n"
 	} else {
-		platform, arch, runtime = "ios", "aarch64", "interpreter-body"
+		platform, arch = "ios", "aarch64"
 		extra = "deployment_trust: ios-signed-distribution\naot_patch_runtime_mode: dart-bytecode-interpreter\naot_patch_base_snapshot_hash: " + v3.Hash([]byte("base")) + "\n"
 	}
 	prefix := []byte(fmt.Sprintf("app_id: %s\naot_patch_app_build_id: %s\nbase_url: %s\nsecurity_profile: hardened\nsecurity_contract_version: 2\ntoolchain_id: %s\nselection_protocol: 3\npatch_verification: strict\npatch_response_verification: required\n", f.app.ID, release["release_version"], f.base, release["toolchain_id"]) + extra)
@@ -204,7 +218,7 @@ func (f *serviceFixture) compiledPackage(t *testing.T, release obj, primary, sup
 	sig := ed25519.Sign(f.build.priv, []byte("open-shorebird.build-manifest-signature.v2:"+v3.Hash(mr)))
 	b64 := base64.RawURLEncoding.EncodeToString
 	yaml := append(prefix, []byte("shorebird_build_manifest: v2."+b64(mr)+"."+b64(sig)+"."+b64(v3.Canonical(f.trust))+"\n")...)
-	target := obj{"platform": platform, "arch": arch, "runtime_profile": runtime, "base_artifact_hash": v3.Hash([]byte("base")), "host_abi_hash": nil, "manifest_sha256": v3.Hash(mr), "primary": bytesBlob(primary), "supplement": nil}
+	target := obj{"platform": platform, "arch": arch, "runtime_profile": f.runtime, "base_artifact_hash": v3.Hash(base), "host_abi_hash": nil, "manifest_sha256": v3.Hash(mr), "primary": bytesBlob(primary), "supplement": nil}
 	if supplement != nil {
 		target["supplement"] = bytesBlob(supplement)
 	}
@@ -224,7 +238,16 @@ func (f *serviceFixture) uploadReleaseArtifact(t *testing.T, path, platform, arc
 
 func newServiceFixture(t *testing.T, api *apiFixture, native bool) *serviceFixture {
 	t.Helper()
-	f := &serviceFixture{apiFixture: api, root: newSigner(t), online: newSigner(t), artifact: newSigner(t), client: v3.Hash([]byte("persistent-test-install")), native: native, slow: make(chan bool, 1), providerStarted: make(chan struct{}), providerRelease: make(chan struct{})}
+	runtime := "interpreter-body"
+	if native {
+		runtime = "native-aot"
+	}
+	return newServiceFixtureForRuntime(t, api, runtime)
+}
+
+func newServiceFixtureForRuntime(t *testing.T, api *apiFixture, runtime string) *serviceFixture {
+	t.Helper()
+	f := &serviceFixture{apiFixture: api, runtime: runtime, root: newSigner(t), online: newSigner(t), artifact: newSigner(t), client: v3.Hash([]byte("persistent-test-install")), native: runtime != "interpreter-body", slow: make(chan bool, 1), providerStarted: make(chan struct{}), providerRelease: make(chan struct{})}
 	provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer isolated-provider" || r.TLS == nil {
 			w.WriteHeader(403)
@@ -299,7 +322,11 @@ func newServiceFixture(t *testing.T, api *apiFixture, native bool) *serviceFixtu
 	}
 	sort.Slice(history, func(i, j int) bool { return val(history[i], "key_id") < val(history[j], "key_id") })
 	f.delegation = obj{"schema": "open-shorebird.update-delegation", "version": 3, "release": f.release, "generation": "1", "root_version": "1", "root_sha256": v3.Hash(v3.Canonical(pin)), "build_delegations_version": "1", "build_delegations_sha256": v3.Hash(v3.Canonical(delegates)), "issued_at": dec(now.Unix() - 120), "expires_at": dec(now.Unix() + 3600), "targets": []any{f.target}, "roles": roles, "role_history": history, "revoked_key_ids": []any{}}
-	pkg := f.uploadReleaseArtifact(t, f.path, platform, arch, primary)
+	primaryArch, supplementArch := arch, "supplement"
+	if runtime == v3.IOSAOTLink {
+		primaryArch, supplementArch = "xcarchive", "ios_supplement"
+	}
+	pkg := f.uploadReleaseArtifact(t, f.path, platform, primaryArch, primary)
 	listCount := func(token string, want int) {
 		t.Helper()
 		list := f.call(t, "GET", f.path+"/artifacts", token, nil, 200)["artifacts"].([]any)
@@ -314,13 +341,16 @@ func newServiceFixture(t *testing.T, api *apiFixture, native bool) *serviceFixtu
 			t.Fatalf("staged platform %s status %d", platform, status)
 		}
 	}
-	sup := f.uploadReleaseArtifact(t, f.path, platform, "supplement", supplement)
+	sup := f.uploadReleaseArtifact(t, f.path, platform, supplementArch, supplement)
 	addStaging(platform, "unassociated")
 	listCount(f.owner, 3)
 	listCount(f.reader, 0)
 	f.call(t, "GET", f.path+"/artifacts", f.outsider, nil, 403)
 	f.packageBody = obj{"expected_generation": "0", "expected_delegation_sha256": nil, "trust": f.trust, "delegation": f.root.env("update-delegation", f.delegation), "packages": []any{obj{"target_id": f.tid, "release_artifact_id": fmt.Sprint(pkg["id"]), "supplement_artifact_id": fmt.Sprint(sup["id"]), "compiled_yaml": base64.StdEncoding.EncodeToString(yaml)}}}
 	f.call(t, "PUT", f.path+"/update-authority", f.outsider, f.packageBody, 403)
+	if runtime == v3.IOSAOTLink {
+		f.rejectInvalidIOSPackages(t, primary, supplement)
+	}
 	f.failCommitAfterPromotion()
 	f.call(t, "PUT", f.path+"/update-authority", f.owner, f.packageBody, 503)
 	f.upload(t, val(pkg, "url"), bytes.Repeat([]byte{'?'}, len(primary)), 200)
@@ -492,9 +522,19 @@ func (f *serviceFixture) patch(t *testing.T, index, revision string) testPatch {
 	var artifact, transport []byte
 	var cap any
 	if f.native {
-		artifact = []byte("reconstructed test image " + index)
-		transport = []byte("test publisher transport " + index)
-		p["format"] = "native-aot-image-v1"
+		if f.runtime == v3.IOSAOTLink {
+			artifact = iosLinkContent(t, "artifact.bin")
+			transport = iosLinkContent(t, "transport.zst")
+			if index == "B" {
+				// Publish a distinct transport for the same linked image.
+				transport = interpreterTestTransport(t, artifact)
+			}
+			p["format"] = "ios-aot-link-vmcode-v1"
+		} else {
+			artifact = []byte("reconstructed test image " + index)
+			transport = []byte("test publisher transport " + index)
+			p["format"] = "native-aot-image-v1"
+		}
 		p["encryption"] = "transport-aes-256-gcm"
 		p["artifact_key_id"] = nil
 	} else {
@@ -521,6 +561,9 @@ func (f *serviceFixture) patch(t *testing.T, index, revision string) testPatch {
 		f.rejectMalformedInterpreter(t, p, artifact)
 	}
 	createPath := f.appPath + "/patches/" + pid + "/artifacts"
+	if f.runtime == v3.IOSAOTLink && index == "A" {
+		f.rejectInvalidIOSStatements(t, createPath, p)
+	}
 	create := f.mut(obj{"statement": f.artifact.env("patch-artifact", p)})
 	codes, receipts = f.parallel(t, "POST", createPath, f.owner, create, 2)
 	if !slices.Equal(codes, []int{200, 200}) || receipts[0]["artifact_id"] != receipts[1]["artifact_id"] {
@@ -723,6 +766,14 @@ func (f *serviceFixture) lifecycle(t *testing.T) {
 	} else {
 		action = "interpreter-key"
 		keyID = "test-interpreter-key"
+	}
+	if f.runtime == v3.IOSAOTLink {
+		f.call(t, "POST", "/api/v1/patches/key-challenges", "", f.challengeBody("interpreter-key", grant, "test-interpreter-key"), 403)
+		for k, v := range (obj{"base_artifact_hash": v3.Hash([]byte("other base")), "runtime_profile": "native-aot", "manifest_sha256": v3.Hash([]byte("other manifest"))}) {
+			wrong := clone(sel["request"].(obj))
+			wrong[k] = v
+			f.call(t, "POST", "/api/v1/patches/check", "", obj{"selection_protocol": 3, "request": wrong}, 409)
+		}
 	}
 	fabricated := clone(grant)
 	fabricated["descriptor"].(obj)["entitlement_revision"] = "fabricated-with-online-key"
@@ -961,6 +1012,7 @@ func TestV3ServiceSQLite(t *testing.T) {
 	t.Run("assignment_revocation", func(t *testing.T) { newServiceFixture(t, newAPIFixture(t), true).assignmentRevocation(t) })
 	t.Run("release_admission", func(t *testing.T) { newServiceFixture(t, newAPIFixture(t), true).releaseAdmission(t) })
 	t.Run("upload_retry", func(t *testing.T) { newServiceFixture(t, newAPIFixture(t), true).artifactUploadRetry(t) })
+	t.Run(v3.IOSAOTLink, func(t *testing.T) { newServiceFixtureForRuntime(t, newAPIFixture(t), v3.IOSAOTLink).lifecycle(t) })
 	for _, native := range []bool{true, false} {
 		t.Run(map[bool]string{true: "native", false: "interpreter"}[native], func(t *testing.T) { newServiceFixture(t, newAPIFixture(t), native).lifecycle(t) })
 	}
@@ -973,7 +1025,7 @@ func TestV3ServicePostgres(t *testing.T) {
 		}
 		t.Skip("set SHOREBIRD_TEST_POSTGRES_DSN to a disposable database")
 	}
-	for _, run := range []string{"release_admission", "upload_retry", "assignment_revocation", "native", "interpreter"} {
+	for _, run := range []string{"release_admission", "upload_retry", "assignment_revocation", "native", "interpreter", v3.IOSAOTLink} {
 		t.Run(run, func(t *testing.T) {
 			ctx := context.Background()
 			conn := get(pgx.Connect(ctx, dsn))
@@ -992,7 +1044,12 @@ func TestV3ServicePostgres(t *testing.T) {
 			if _, e := store.Migrate(ctx); e != nil {
 				t.Fatal(e)
 			}
-			f := newServiceFixture(t, newAPIFixtureForStore(t, store, ""), run != "interpreter")
+			api := newAPIFixtureForStore(t, store, "")
+			if run == v3.IOSAOTLink {
+				newServiceFixtureForRuntime(t, api, run).lifecycle(t)
+				return
+			}
+			f := newServiceFixture(t, api, run != "interpreter")
 			switch run {
 			case "assignment_revocation":
 				f.assignmentRevocation(t)
