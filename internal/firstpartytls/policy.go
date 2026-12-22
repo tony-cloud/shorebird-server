@@ -101,3 +101,50 @@ func Base(raw string) (origin, prefix string, err error) {
 	}
 	return "https://" + host, prefix, nil
 }
+
+const (
+	spkiPinPrefix = "sha256/"
+	minSpkiPins   = 2
+	maxSpkiPins   = 8
+	maxSpkiBytes  = 512
+)
+
+// ValidateSpkiPins validates an operator-configured comma-separated list of
+// 2..8 unique canonical `sha256/<44-char-base64>` SPKI SHA-256 pins.
+func ValidateSpkiPins(raw string) ([][32]byte, error) {
+	if len(raw) == 0 || len(raw) > maxSpkiBytes {
+		return nil, invalid
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < 0x20 || raw[i] > 0x7e {
+			return nil, invalid
+		}
+	}
+	parts := strings.Split(raw, ",")
+	if len(parts) < minSpkiPins || len(parts) > maxSpkiPins {
+		return nil, invalid
+	}
+	seen := make(map[[32]byte]struct{}, len(parts))
+	out := make([][32]byte, 0, len(parts))
+	for _, part := range parts {
+		if !strings.HasPrefix(part, spkiPinPrefix) {
+			return nil, invalid
+		}
+		b64 := strings.TrimPrefix(part, spkiPinPrefix)
+		if len(b64) != 44 {
+			return nil, invalid
+		}
+		decoded, err := base64.StdEncoding.Strict().DecodeString(b64)
+		if err != nil || len(decoded) != 32 || base64.StdEncoding.EncodeToString(decoded) != b64 {
+			return nil, invalid
+		}
+		var digest [32]byte
+		copy(digest[:], decoded)
+		if _, dup := seen[digest]; dup {
+			return nil, invalid
+		}
+		seen[digest] = struct{}{}
+		out = append(out, digest)
+	}
+	return out, nil
+}

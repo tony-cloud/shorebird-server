@@ -36,6 +36,8 @@ func yamlObject(raw []byte, now int64) Object {
 	require(d.Decode(&extra) == io.EOF, "malformed")
 	var ca string
 	var hasCA bool
+	var spkiPins string
+	var hasSpkiPins bool
 	var visit func(*yaml.Node, int)
 	visit = func(n *yaml.Node, depth int) {
 		require(depth <= 16 && n.Kind != yaml.AliasNode, "malformed")
@@ -53,6 +55,14 @@ func yamlObject(raw []byte, now int64) Object {
 					lines := bytes.Split(raw, []byte{'\n'})
 					require(k.Line >= 1 && k.Line <= len(lines) && string(lines[k.Line-1]) == "update_service_ca_der: "+ca, "malformed")
 				}
+				if k.Value == "update_service_spki_pins" {
+					v := n.Content[i+1]
+					require(depth == 0 && k.Style == 0 && k.Anchor == "" && v.Kind == yaml.ScalarNode && v.ShortTag() == "!!str" && v.Style == 0 && v.Anchor == "", "malformed")
+					hasSpkiPins = true
+					spkiPins = v.Value
+					lines := bytes.Split(raw, []byte{'\n'})
+					require(k.Line >= 1 && k.Line <= len(lines) && string(lines[k.Line-1]) == "update_service_spki_pins: "+spkiPins, "malformed")
+				}
 				visit(n.Content[i+1], depth+1)
 			}
 		} else {
@@ -66,6 +76,15 @@ func yamlObject(raw []byte, now int64) Object {
 	require(doc.Decode(&out) == nil, "malformed")
 	if hasCA {
 		_, err := firstpartytls.Root(ca, time.Unix(now, 0))
+		require(err == nil, "malformed")
+		require((out["security_profile"] == "hardened" || out["security_profile"] == "hardened-diversified") && eq(out["selection_protocol"], 3) && out["security_development_exceptions"] == false, "scope_mismatch")
+		base, ok := out["base_url"].(string)
+		require(ok, "malformed")
+		_, _, err = firstpartytls.Base(base)
+		require(err == nil, "malformed")
+	}
+	if hasSpkiPins {
+		_, err := firstpartytls.ValidateSpkiPins(spkiPins)
 		require(err == nil, "malformed")
 		require((out["security_profile"] == "hardened" || out["security_profile"] == "hardened-diversified") && eq(out["selection_protocol"], 3) && out["security_development_exceptions"] == false, "scope_mismatch")
 		base, ok := out["base_url"].(string)
