@@ -96,3 +96,46 @@ func TestFrozenPrivateTLS(t *testing.T) {
 		t.Fatalf("applicable cases %d", count)
 	}
 }
+
+func TestSelectionV3SpkiPinsYamlValidation(t *testing.T) {
+	const (
+		pinA = "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+		pinB = "sha256/AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+		now  = 1893456000
+	)
+	base := "app_id: app\nbase_url: https://updates.example.com\nsecurity_profile: hardened\nselection_protocol: 3\nsecurity_development_exceptions: false\n"
+
+	// Valid current + backup SPKI pins accepted on hardened and hardened-diversified.
+	for _, profile := range []string{"hardened", "hardened-diversified"} {
+		doc := fmt.Sprintf(
+			"app_id: app\nbase_url: https://updates.example.com\nsecurity_profile: %s\nselection_protocol: 3\nsecurity_development_exceptions: false\nupdate_service_spki_pins: %s,%s\n",
+			profile, pinA, pinB,
+		)
+		if _, err := checked(func() Object { return yamlObject([]byte(doc), now) }); err != nil {
+			t.Fatalf("expected valid SPKI pins for %s to pass, got %v", profile, err)
+		}
+	}
+
+	// Reject malformed, single, duplicate, quoted, nested, dev-exception, legacy, or non-v3 pins.
+	rejects := []struct {
+		name string
+		doc  string
+	}{
+		{"single_pin", base + "update_service_spki_pins: " + pinA + "\n"},
+		{"duplicate_pins", base + "update_service_spki_pins: " + pinA + "," + pinA + "\n"},
+		{"non_canonical_b64", base + "update_service_spki_pins: " + pinA + ",sha256/BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=\n"},
+		{"quoted_scalar", base + "update_service_spki_pins: \"" + pinA + "," + pinB + "\"\n"},
+		{"nested_field", base + "nested:\n  update_service_spki_pins: " + pinA + "," + pinB + "\n"},
+		{"dev_exceptions_true", "app_id: app\nbase_url: https://updates.example.com\nsecurity_profile: hardened\nselection_protocol: 3\nsecurity_development_exceptions: true\nupdate_service_spki_pins: " + pinA + "," + pinB + "\n"},
+		{"legacy_profile", "app_id: app\nbase_url: https://updates.example.com\nsecurity_profile: legacy\nselection_protocol: 3\nsecurity_development_exceptions: false\nupdate_service_spki_pins: " + pinA + "," + pinB + "\n"},
+		{"protocol_2", "app_id: app\nbase_url: https://updates.example.com\nsecurity_profile: hardened\nselection_protocol: 2\nsecurity_development_exceptions: false\nupdate_service_spki_pins: " + pinA + "," + pinB + "\n"},
+		{"http_base_url", "app_id: app\nbase_url: http://updates.example.com\nsecurity_profile: hardened\nselection_protocol: 3\nsecurity_development_exceptions: false\nupdate_service_spki_pins: " + pinA + "," + pinB + "\n"},
+	}
+	for _, tc := range rejects {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := checked(func() Object { return yamlObject([]byte(tc.doc), now) }); err == nil {
+				t.Fatalf("expected %s to be rejected", tc.name)
+			}
+		})
+	}
+}
