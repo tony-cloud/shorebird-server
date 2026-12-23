@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ed25519"
@@ -10,13 +11,17 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/shorebird-server/internal/db"
 	v3 "github.com/shorebird-server/internal/selection/v3"
 	"github.com/shorebird-server/internal/storage"
 )
@@ -29,7 +34,39 @@ import (
 // mismatched diversification_profile_id/security_profile on device check),
 // and positive signed grant + interpreter key delivery.
 func TestV3HardenedDiversifiedAndSpkiPins(t *testing.T) {
-	api := newAPIFixture(t)
+	runV3HardenedDiversifiedAndSpkiPins(t, newAPIFixture(t))
+}
+
+func TestV3HardenedDiversifiedAndSpkiPinsPostgres(t *testing.T) {
+	dsn := os.Getenv("SHOREBIRD_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		if os.Getenv("SHOREBIRD_REQUIRE_POSTGRES") == "1" {
+			t.Fatal("mandatory PostgreSQL database unavailable")
+		}
+		t.Skip("set SHOREBIRD_TEST_POSTGRES_DSN to a disposable database")
+	}
+	ctx := context.Background()
+	conn := get(pgx.Connect(ctx, dsn))
+	defer conn.Close(ctx)
+	schema := "p5_div_spki_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if _, e := conn.Exec(ctx, "CREATE SCHEMA "+schema); e != nil {
+		t.Fatal(e)
+	}
+	defer conn.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+	u := get(url.Parse(dsn))
+	query := u.Query()
+	query.Set("search_path", schema)
+	u.RawQuery = query.Encode()
+	store := get(db.NewPostgresStore(ctx, u.String()))
+	defer store.Close()
+	if _, e := store.Migrate(ctx); e != nil {
+		t.Fatal(e)
+	}
+	runV3HardenedDiversifiedAndSpkiPins(t, newAPIFixtureForStore(t, store, ""))
+}
+
+func runV3HardenedDiversifiedAndSpkiPins(t *testing.T, api *apiFixture) {
+	t.Helper()
 	f := &serviceFixture{
 		apiFixture: api,
 		root:       newSigner(t),
@@ -417,4 +454,31 @@ func TestV3HardenedDiversifiedAndSpkiPins(t *testing.T) {
 	if val(keyResp, "key") != base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x5a}, 32)) {
 		t.Fatalf("unexpected interpreter key response: %v", keyResp)
 	}
+
+	// 8. Generation 2 renewal cannot mutate diversification_profile_id or security_profile,
+	//    and clean generation 2 renewal succeeds while preserving the admitted diversified target.
+	badGen2Release := clone(f.release)
+	badGen2Release["diversification_profile_id"] = otherProfileID
+	badGen2Del := makeDelegation(badGen2Release, f.target)
+	badGen2Del["generation"] = "2"
+	if got := f.call(t, "PUT", f.path+"/update-authority", f.owner, obj{
+		"expected_generation":        "1",
+		"expected_delegation_sha256": v3.Hash(v3.Canonical(f.delegation)),
+		"trust":                      f.trust,
+		"delegation":                 f.root.env("update-delegation", badGen2Del),
+		"packages":                   []any{},
+	}, 409); got["code"] != "scope_mismatch" {
+		t.Fatalf("expected scope_mismatch when mutating diversification_profile_id in gen 2, got %v", got)
+	}
+
+	gen2Del := makeDelegation(f.release, f.target)
+	gen2Del["generation"] = "2"
+	gen2Del["expires_at"] = dec(now.Unix() + 7200)
+	f.call(t, "PUT", f.path+"/update-authority", f.owner, obj{
+		"expected_generation":        "1",
+		"expected_delegation_sha256": v3.Hash(v3.Canonical(f.delegation)),
+		"trust":                      f.trust,
+		"delegation":                 f.root.env("update-delegation", gen2Del),
+		"packages":                   []any{},
+	}, 200)
 }
