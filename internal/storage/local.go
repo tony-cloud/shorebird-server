@@ -3,16 +3,21 @@ package storage
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // LocalStore implements Store using the local filesystem.
@@ -60,17 +65,23 @@ func (s *LocalStore) GeneratePresignedUploadURL(_ context.Context, objectKey str
 	if !validUploadKey(scope, objectKey) {
 		return "", fmt.Errorf("invalid upload object key")
 	}
-	if len(size) > 0 {
+	if len(size) > 1 {
+		return "", fmt.Errorf("invalid upload size argument")
+	}
+	if len(size) == 1 {
 		return (UploadProxyConfig{BaseURL: s.serverBaseURL, Secret: s.uploadSecret}).generate(scope, objectKey, expiry, size[0])
+	}
+	if s.uploadSecret == "" {
+		return "", fmt.Errorf("local storage: upload signing secret is not configured")
+	}
+	if expiry <= 0 {
+		return "", fmt.Errorf("local storage: upload expiry must be positive")
 	}
 	base, err := s.transferURL("upload", scope, objectKey)
 	if err != nil {
 		return "", err
 	}
-	if s.uploadSecret == "" {
-		return base.String(), nil
-	}
-	expires := time.Now().Add(30 * time.Minute).Unix()
+	expires := time.Now().Add(expiry).Unix()
 	base.RawQuery = url.Values{"expires": {strconv.FormatInt(expires, 10)}, "token": {s.signUpload(scope, objectKey, expires)}}.Encode()
 	return base.String(), nil
 }
@@ -125,18 +136,31 @@ func (s *LocalStore) UploadObject(_ context.Context, objectKey string, reader io
 	if isPublic {
 		scope = "patches"
 	}
-	target, err := s.objectPath(scope, objectKey)
+	if !validObjectKey(scope, objectKey) {
+		return fmt.Errorf("local storage: invalid object key")
+	}
+	root, err := s.openScopeRoot(scope)
 	if err != nil {
+		return fmt.Errorf("local storage: %w", err)
+	}
+	defer root.Close()
+	if err := rejectSymlinks(root, objectKey, true); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		return fmt.Errorf("local storage: %w", err)
+	parent := path.Dir(objectKey)
+	if parent != "." {
+		if err := root.MkdirAll(parent, 0o755); err != nil {
+			return fmt.Errorf("local storage: %w", err)
+		}
+		if err := rejectSymlinks(root, objectKey, true); err != nil {
+			return err
+		}
 	}
-	f, err := os.CreateTemp(filepath.Dir(target), ".upload-*")
+	f, tmpRel, err := createTempInRoot(root, parent, ".upload-")
 	if err != nil {
 		return fmt.Errorf("local storage: %w", err)
 	}
-	defer os.Remove(f.Name())
+	defer root.Remove(tmpRel)
 	if _, err := io.Copy(f, reader); err != nil {
 		f.Close()
 		return fmt.Errorf("local storage: write: %w", err)
@@ -144,7 +168,7 @@ func (s *LocalStore) UploadObject(_ context.Context, objectKey string, reader io
 	if err := f.Close(); err != nil {
 		return fmt.Errorf("local storage: close: %w", err)
 	}
-	if err := os.Rename(f.Name(), target); err != nil {
+	if err := root.Rename(tmpRel, objectKey); err != nil {
 		return fmt.Errorf("local storage: publish: %w", err)
 	}
 
@@ -157,27 +181,46 @@ func (s *LocalStore) GetObject(_ context.Context, objectKey string, isPublic boo
 	if isPublic {
 		scope = "patches"
 	}
-	target, err := s.objectPath(scope, objectKey)
+	if !validObjectKey(scope, objectKey) {
+		return nil, fmt.Errorf("local storage: invalid object key")
+	}
+	root, err := s.openScopeRoot(scope)
 	if err != nil {
 		return nil, err
 	}
-	return os.Open(target)
+	defer root.Close()
+	if err := rejectSymlinks(root, objectKey, false); err != nil {
+		return nil, err
+	}
+	f, err := root.Open(objectKey)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		f.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("local storage: object is not a regular file")
+	}
+	return f, nil
 }
 
 // BaseDir returns the absolute base directory.
 func (s *LocalStore) BaseDir() string { return s.baseDir }
 
 func (s *LocalStore) ValidateUploadToken(scope, objectKey, token string, expires int64, size ...int64) bool {
-	if len(size) > 0 {
+	if len(size) > 1 {
+		return false
+	}
+	if len(size) == 1 {
 		return (UploadProxyConfig{BaseURL: s.serverBaseURL, Secret: s.uploadSecret}).validate(scope, objectKey, token, expires, size[0])
 	}
 	if !validUploadKey(scope, objectKey) {
 		return false
 	}
-	if s.uploadSecret == "" {
-		return true
-	}
-	if token == "" || expires <= time.Now().Unix() {
+	if s.uploadSecret == "" || token == "" || expires <= time.Now().Unix() {
 		return false
 	}
 	expected := s.signUpload(scope, objectKey, expires)
@@ -185,7 +228,7 @@ func (s *LocalStore) ValidateUploadToken(scope, objectKey, token string, expires
 }
 
 func (s *LocalStore) ValidateDownloadToken(scope, objectKey, token string, expires int64) bool {
-	if s.uploadSecret == "" || token == "" || expires <= time.Now().Unix() {
+	if !validObjectKey(scope, objectKey) || s.uploadSecret == "" || token == "" || expires <= time.Now().Unix() {
 		return false
 	}
 	return hmac.Equal([]byte(token), []byte(s.signDownload(scope, objectKey, expires)))
@@ -206,8 +249,111 @@ func (s *LocalStore) signUpload(scope, objectKey string, expires int64) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
+func validObjectKey(scope, objectKey string) bool {
+	if (scope != "releases" && scope != "patches") || objectKey == "" ||
+		strings.HasPrefix(objectKey, "/") || filepath.IsAbs(objectKey) || filepath.VolumeName(objectKey) != "" ||
+		strings.ContainsRune(objectKey, '\\') || strings.IndexFunc(objectKey, unicode.IsControl) >= 0 {
+		return false
+	}
+	for _, part := range strings.Split(objectKey, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *LocalStore) openScopeRoot(scope string) (*os.Root, error) {
+	if scope != "releases" && scope != "patches" {
+		return nil, fmt.Errorf("local storage: invalid scope")
+	}
+	return os.OpenRoot(filepath.Join(s.baseDir, scope))
+}
+
+func rejectSymlinks(root *os.Root, objectKey string, allowMissingLeaf bool) error {
+	parts := strings.Split(objectKey, "/")
+	prefix := ""
+	for i, part := range parts {
+		if i == 0 {
+			prefix = part
+		} else {
+			prefix += "/" + part
+		}
+		info, err := root.Lstat(prefix)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) && allowMissingLeaf {
+				return nil
+			}
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("local storage: symlink not allowed")
+		}
+		if i < len(parts)-1 {
+			if !info.IsDir() {
+				return fmt.Errorf("local storage: invalid object path")
+			}
+		} else if !info.Mode().IsRegular() {
+			return fmt.Errorf("local storage: object is not a regular file")
+		}
+	}
+	return nil
+}
+
+func createTempInRoot(root *os.Root, dir, prefix string) (*os.File, string, error) {
+	var b [12]byte
+	for attempt := 0; attempt < 8; attempt++ {
+		if _, err := rand.Read(b[:]); err != nil {
+			return nil, "", err
+		}
+		name := prefix + hex.EncodeToString(b[:])
+		if dir != "" && dir != "." {
+			name = dir + "/" + name
+		}
+		f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return nil, "", err
+		}
+		return f, name, nil
+	}
+	return nil, "", fmt.Errorf("could not create temporary file")
+}
+
+func (s *LocalStore) statRegular(scope, objectKey string) (os.FileInfo, error) {
+	if !validObjectKey(scope, objectKey) {
+		return nil, fmt.Errorf("local storage: invalid object key")
+	}
+	root, err := s.openScopeRoot(scope)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	if err := rejectSymlinks(root, objectKey, false); err != nil {
+		return nil, err
+	}
+	return root.Lstat(objectKey)
+}
+
+func (s *LocalStore) removeObject(scope, objectKey string) error {
+	if !validObjectKey(scope, objectKey) {
+		return fmt.Errorf("local storage: invalid object key")
+	}
+	root, err := s.openScopeRoot(scope)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := rejectSymlinks(root, objectKey, false); err != nil {
+		return err
+	}
+	return root.Remove(objectKey)
+}
+
 func (s *LocalStore) objectPath(scope, objectKey string) (string, error) {
-	if objectKey == "" || filepath.IsAbs(objectKey) {
+	if !validObjectKey(scope, objectKey) {
 		return "", fmt.Errorf("local storage: invalid object key")
 	}
 	cleanKey := filepath.Clean(filepath.FromSlash(objectKey))

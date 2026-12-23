@@ -1,6 +1,7 @@
 package updater
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -51,24 +52,72 @@ func fileHash(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), err
 }
 
+func regularFileHash(path string) (string, error) {
+	linfo, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if !linfo.Mode().IsRegular() {
+		return "", errors.New("not_a_regular_file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	finfo, err := f.Stat()
+	if err != nil || !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
+		return "", errors.New("not_a_regular_file")
+	}
+	h := sha256.New()
+	_, err = io.Copy(h, f)
+	return hex.EncodeToString(h.Sum(nil)), err
+}
+
+func isSHA256Hex(s string) bool {
+	if len(s) != sha256.Size*2 {
+		return false
+	}
+	b, err := hex.DecodeString(s)
+	return err == nil && hex.EncodeToString(b) == s
+}
+
 func (i FileInstaller) journalPath() string { return i.Executable + ".update.json" }
 
 func (i FileInstaller) loadTransaction() (*transaction, error) {
-	f, err := os.Open(i.journalPath())
+	linfo, err := os.Lstat(i.journalPath())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
+	if err != nil || !linfo.Mode().IsRegular() {
+		return nil, errors.New("invalid_update_journal")
+	}
+	f, err := os.Open(i.journalPath())
 	if err != nil {
 		return nil, errors.New("invalid_update_journal")
 	}
 	defer f.Close()
+	finfo, err := f.Stat()
+	if err != nil || !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
+		return nil, errors.New("invalid_update_journal")
+	}
 	data, err := readBounded(f, 16384)
 	if err != nil {
 		return nil, errors.New("invalid_update_journal")
 	}
 	var t transaction
-	if json.Unmarshal(data, &t) != nil || filepath.Base(t.Previous) != t.Previous ||
-		!strings.HasPrefix(t.Previous, filepath.Base(i.Executable)+".previous-") || len(t.OldHash) != 64 || len(t.NewHash) != 64 {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&t) != nil {
+		return nil, errors.New("invalid_update_journal")
+	}
+	var extra any
+	if dec.Decode(&extra) != io.EOF {
+		return nil, errors.New("invalid_update_journal")
+	}
+	if strings.ContainsAny(t.Previous, "/\\\x00") || filepath.Base(t.Previous) != t.Previous ||
+		!strings.HasPrefix(t.Previous, filepath.Base(i.Executable)+".previous-") ||
+		!isSHA256Hex(t.OldHash) || !isSHA256Hex(t.NewHash) {
 		return nil, errors.New("invalid_update_journal")
 	}
 	switch t.State {
@@ -131,7 +180,7 @@ func (i FileInstaller) recoverTransaction() (*transaction, error) {
 	}
 	// The original may have been moved aside just before the process stopped.
 	backup := filepath.Join(filepath.Dir(i.Executable), t.Previous)
-	if old, e := fileHash(backup); e != nil || old != t.OldHash {
+	if old, e := regularFileHash(backup); e != nil || old != t.OldHash {
 		return nil, errors.New("rollback_failed")
 	}
 	if _, e := os.Stat(i.Executable); e == nil {

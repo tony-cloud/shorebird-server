@@ -9,6 +9,7 @@ import (
 	"io"
 	"runtime"
 
+	josejson "github.com/go-jose/go-jose/v4/json"
 	"golang.org/x/mod/semver"
 )
 
@@ -71,15 +72,30 @@ func AssetName(p Platform) (string, error) {
 	return name, nil
 }
 
+func isSupportedAssetName(name string) bool {
+	for p := range supportedPlatforms {
+		if asset, err := AssetName(p); err == nil && asset == name {
+			return true
+		}
+	}
+	return false
+}
+
 // verifyManifest verifies the signature, then the manifest fields, for the
 // given platform. Stable manifests may not carry a prerelease version.
 func verifyManifest(trust *Trust, data, sig []byte, platform Platform) (*Release, error) {
 	if err := trust.Verify(data, sig); err != nil {
 		return nil, err
 	}
+	if len(data) > maxManifestBytes {
+		return nil, errors.New("invalid_release")
+	}
 	name, err := AssetName(platform)
 	if err != nil {
 		return nil, err
+	}
+	if josejson.Unmarshal(data, &struct{}{}) != nil {
+		return nil, errors.New("invalid_release")
 	}
 	var m Manifest
 	dec := json.NewDecoder(bytes.NewReader(data))

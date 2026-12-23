@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"golang.org/x/mod/semver"
 )
 
 // FileInstaller replaces the server executable in place. The new image is
@@ -32,6 +34,9 @@ func (i FileInstaller) versionPath() string {
 func (i FileInstaller) Install(ctx context.Context, source Source, release *Release) error {
 	if err := verifyRelease(i.Trust, release, i.Platform); err != nil {
 		return err
+	}
+	if !semver.IsValid(i.CurrentVersion) || semver.Compare(release.Version, i.CurrentVersion) <= 0 {
+		return errors.New("version_not_newer")
 	}
 	prior, err := i.loadTransaction()
 	if err != nil {
@@ -188,7 +193,7 @@ func (i FileInstaller) RollbackInfo() (string, bool) {
 	if err != nil || txn == nil || !i.manualRollbackJournal(txn) {
 		return "", false
 	}
-	info, err := os.Stat(filepath.Join(filepath.Dir(i.Executable), txn.Previous))
+	info, err := os.Lstat(filepath.Join(filepath.Dir(i.Executable), txn.Previous))
 	if err != nil || !info.Mode().IsRegular() {
 		return "", false
 	}
@@ -221,7 +226,7 @@ func (i FileInstaller) manualRollbackJournal(txn *transaction) bool {
 
 func (i FileInstaller) restorePrevious(txn *transaction, old string) error {
 	previous := filepath.Join(filepath.Dir(i.Executable), txn.Previous)
-	hash, err := fileHash(previous)
+	hash, err := regularFileHash(previous)
 	if err != nil || hash != txn.OldHash {
 		return errors.New("rollback_failed")
 	}

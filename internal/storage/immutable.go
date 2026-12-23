@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -25,7 +26,9 @@ var ErrImmutable = errors.New("immutable object mismatch")
 
 func ImmutableName(kind, digest string) string { return "immutable-v3/" + kind + "/" + digest }
 func reservedObject(key string) bool {
-	return strings.HasPrefix(filepath.ToSlash(filepath.Clean(key)), "immutable-v3/") || filepath.Clean(key) == "immutable-v3"
+	norm := strings.ReplaceAll(key, "\\", "/")
+	clean := strings.TrimPrefix(path.Clean("/"+norm), "/")
+	return clean == "immutable-v3" || strings.HasPrefix(clean, "immutable-v3/")
 }
 func validImmutable(key, digest string, size int64) bool {
 	return immutableName.MatchString(key) && filepath.Base(key) == digest && size > 0 && size <= MaxUploadBytes
@@ -111,19 +114,29 @@ func (s *LocalStore) PutImmutable(ctx context.Context, key string, r io.Reader, 
 	if !validImmutable(key, digest, n) {
 		return ErrImmutable
 	}
-	path, e := s.objectPath("releases", key)
+	if _, e := s.objectPath("releases", key); e != nil {
+		return e
+	}
+	root, e := s.openScopeRoot("releases")
 	if e != nil {
 		return e
 	}
-	dir := filepath.Dir(path)
-	if e = os.MkdirAll(dir, 0700); e != nil {
+	defer root.Close()
+	if e = rejectSymlinks(root, key, true); e != nil {
 		return e
 	}
-	tmp, e := os.CreateTemp(dir, ".publish-*")
+	dir := path.Dir(key)
+	if e = root.MkdirAll(dir, 0o700); e != nil {
+		return e
+	}
+	if e = rejectSymlinks(root, key, true); e != nil {
+		return e
+	}
+	tmp, tmpRel, e := createTempInRoot(root, dir, ".publish-")
 	if e != nil {
 		return e
 	}
-	defer os.Remove(tmp.Name())
+	defer root.Remove(tmpRel)
 	if e = measuredCopy(tmp, r, n, digest); e == nil {
 		e = tmp.Sync()
 	}
@@ -134,7 +147,7 @@ func (s *LocalStore) PutImmutable(ctx context.Context, key string, r io.Reader, 
 	if closeErr != nil {
 		return closeErr
 	}
-	if e = os.Link(tmp.Name(), path); e != nil {
+	if e = root.Link(tmpRel, key); e != nil {
 		if !errors.Is(e, os.ErrExist) {
 			return e
 		}

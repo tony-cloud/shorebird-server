@@ -130,7 +130,7 @@ func (v *GitHubActionsVerifier) Verify(ctx context.Context, raw string) (*GitHub
 		return nil, errInvalidSubject
 	}
 	first, _, _ := strings.Cut(raw, ".")
-	header, err := base64.RawURLEncoding.DecodeString(first)
+	header, err := base64.RawURLEncoding.Strict().DecodeString(first)
 	if err != nil || !utf8.Valid(header) || josejson.Unmarshal(header, &struct{}{}) != nil {
 		return nil, errInvalidSubject
 	}
@@ -139,6 +139,12 @@ func (v *GitHubActionsVerifier) Verify(ctx context.Context, raw string) (*GitHub
 		kid, _ := t.Header["kid"].(string)
 		if !validActionsText(kid, 256) || t.Header["crit"] != nil {
 			return nil, errInvalidSubject
+		}
+		if typ, exists := t.Header["typ"]; exists {
+			typStr, ok := typ.(string)
+			if !ok || !strings.EqualFold(typStr, "JWT") {
+				return nil, errInvalidSubject
+			}
 		}
 		return v.signingKey(ctx, kid)
 	}, jwt.WithValidMethods([]string{"RS256"}), jwt.WithStrictDecoding(), jwt.WithTimeFunc(v.now),
@@ -185,8 +191,9 @@ func (c actionsClaims) subject() (*GitHubActionsSubject, error) {
 			return nil, errInvalidSubject
 		}
 	}
-	id, err := strconv.ParseUint(field("repository_owner_id"), 10, 63)
-	if err != nil || id == 0 {
+	ownerIDRaw := field("repository_owner_id")
+	id, err := strconv.ParseUint(ownerIDRaw, 10, 63)
+	if err != nil || id == 0 || strconv.FormatUint(id, 10) != ownerIDRaw {
 		return nil, errInvalidSubject
 	}
 	return &GitHubActionsSubject{

@@ -25,6 +25,9 @@ func (s *zipSource) Download(ctx context.Context, r *Release, w io.Writer) error
 	if ctx.Err() != nil {
 		return errors.New("update_cancelled")
 	}
+	if r == nil || r.Size <= 0 || r.Size > maxBinaryBytes {
+		return errors.New("invalid_release")
+	}
 	z, err := zip.OpenReader(s.path)
 	if err != nil {
 		return errors.New("invalid_zip")
@@ -33,6 +36,9 @@ func (s *zipSource) Download(ctx context.Context, r *Release, w io.Writer) error
 	for _, f := range z.File {
 		if f.Name != r.AssetName {
 			continue
+		}
+		if !f.Mode().IsRegular() {
+			return errors.New("invalid_zip")
 		}
 		rc, err := f.Open()
 		if err != nil {
@@ -84,21 +90,26 @@ func readZIP(reader io.Reader, tempDir string, trust *Trust, platform Platform) 
 	limits := map[string]int64{name: maxBinaryBytes, "VERSION": maxVersionBytes, name + ".manifest.json": maxManifestBytes, name + ".sig": maxSignatureBytes}
 	files := map[string]*zip.File{}
 	foreignBinary := false
+	hasUnsafeEntry := false
 	for _, entry := range z.File {
+		if strings.ContainsAny(entry.Name, "/\\\x00") || strings.Contains(entry.Name, "..") || !entry.Mode().IsRegular() {
+			hasUnsafeEntry = true
+			continue
+		}
 		limit, ok := limits[entry.Name]
 		if !ok {
-			if strings.HasPrefix(entry.Name, Product+"-") {
+			if isSupportedAssetName(entry.Name) {
 				foreignBinary = true
 			}
 			continue
 		}
-		if files[entry.Name] != nil || !entry.Mode().IsRegular() || entry.UncompressedSize64 > uint64(limit) {
+		if files[entry.Name] != nil || entry.UncompressedSize64 > uint64(limit) {
 			return nil, nil, errors.New("invalid_zip")
 		}
 		files[entry.Name] = entry
 	}
-	if len(files) != len(limits) || len(z.File) != len(limits) {
-		if foreignBinary && files[name] == nil {
+	if hasUnsafeEntry || len(files) != len(limits) || len(z.File) != len(limits) {
+		if !hasUnsafeEntry && len(z.File) == len(limits) && foreignBinary && files[name] == nil {
 			// A complete ZIP for another platform: say so instead of invalid_zip.
 			return nil, nil, errors.New("wrong_platform")
 		}

@@ -17,11 +17,7 @@ func PatchObjectComplete(ctx context.Context, store Store, key string, size int6
 	}
 	switch s := store.(type) {
 	case *LocalStore:
-		path, err := s.objectPath("releases", key)
-		if err != nil {
-			return false, err
-		}
-		info, err := os.Stat(path)
+		info, err := s.statRegular("releases", key)
 		if errors.Is(err, os.ErrNotExist) {
 			return false, nil
 		}

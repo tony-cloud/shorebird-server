@@ -61,6 +61,10 @@ func NewGitHubSource(opts GitHubOptions) (Source, error) {
 	if !repositoryPattern.MatchString(opts.Repository) {
 		return nil, errors.New("invalid_repository")
 	}
+	owner, repo, _ := strings.Cut(opts.Repository, "/")
+	if owner == "." || owner == ".." || repo == "." || repo == ".." || strings.Contains(opts.Repository, "..") {
+		return nil, errors.New("invalid_repository")
+	}
 	mirror := opts.MirrorURL
 	if mirror == "default" {
 		mirror = DefaultMirrorURL
@@ -173,6 +177,9 @@ type githubRelease struct {
 // newer than current, or nil. Stable reads /releases/latest; dev lists the
 // newest 100 releases, prereleases included.
 func (s *githubSource) Latest(ctx context.Context, current string) (*Release, error) {
+	if !semver.IsValid(current) {
+		return nil, errors.New("invalid_release")
+	}
 	name, err := AssetName(s.platform)
 	if err != nil {
 		return nil, err
@@ -207,7 +214,7 @@ func (s *githubSource) Latest(ctx context.Context, current string) (*Release, er
 		if r.Draft || !semver.IsValid(r.Tag) || semver.Build(r.Tag) != "" || (s.channel != "dev" && (r.Prerelease || semver.Prerelease(r.Tag) != "")) {
 			continue
 		}
-		if semver.IsValid(current) && semver.Compare(r.Tag, current) <= 0 {
+		if semver.Compare(r.Tag, current) <= 0 {
 			continue
 		}
 		if selected == nil || semver.Compare(r.Tag, selected.Tag) > 0 {

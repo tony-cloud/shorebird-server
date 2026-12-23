@@ -10,6 +10,8 @@ import (
 	"errors"
 	"io"
 	"strings"
+
+	josejson "github.com/go-jose/go-jose/v4/json"
 )
 
 // Update signing trust.
@@ -153,6 +155,9 @@ func (t *Trust) Verify(manifest, signature []byte) error {
 		return errors.New("trust_unconfigured")
 	}
 	if len(signature) > maxSignatureBytes {
+		return errors.New("signature_invalid")
+	}
+	if josejson.Unmarshal(signature, &struct{}{}) != nil {
 		return errors.New("signature_invalid")
 	}
 	var file SignatureFile

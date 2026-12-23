@@ -362,9 +362,12 @@ func (s *Service) run(ctx context.Context, automatic bool, release *Release, sou
 		s.release = nil
 		s.status.AvailableVersion = ""
 		if err == nil && release != nil {
-			// Enforced here as well so an alternate Source cannot downgrade.
-			if !semver.IsValid(release.Version) || (settings.Channel != "dev" && semver.Prerelease(release.Version) != "") ||
-				(semver.IsValid(s.status.CurrentVersion) && semver.Compare(release.Version, s.status.CurrentVersion) <= 0) {
+			// Re-verify signature, platform, channel, and strict semver progression
+			// here so an alternate Source cannot forge, cross-platform, or downgrade.
+			if verifyErr := verifyRelease(s.opts.Trust, release, s.opts.Platform); verifyErr != nil {
+				err = verifyErr
+			} else if !semver.IsValid(release.Version) || (settings.Channel != "dev" && (release.Channel != "stable" || semver.Prerelease(release.Version) != "")) ||
+				!semver.IsValid(s.status.CurrentVersion) || semver.Compare(release.Version, s.status.CurrentVersion) <= 0 {
 				err = errors.New("invalid_release")
 			} else {
 				s.release = release

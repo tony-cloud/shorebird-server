@@ -71,6 +71,9 @@ func (s *Service) GenerateSessionToken(userID int, email, sid string) (string, e
 }
 
 func (s *Service) signToken(userID int, email, sid string, key []byte) (string, error) {
+	if s == nil || len(key) == 0 {
+		return "", jwt.ErrSignatureInvalid
+	}
 	now := time.Now()
 	claims := Claims{
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -93,7 +96,10 @@ func (s *Service) signToken(userID int, email, sid string, key []byte) (string, 
 
 // ValidateToken parses and validates a JWT token string.
 func (s *Service) ValidateToken(tokenStr string) (*Claims, error) {
-	if len(tokenStr) > MaxTokenLength {
+	if s == nil || len(s.jwtSecret) == 0 {
+		return nil, jwt.ErrSignatureInvalid
+	}
+	if len(tokenStr) > MaxTokenLength || strings.ContainsAny(tokenStr, "\r\n") {
 		return nil, jwt.ErrTokenMalformed
 	}
 
@@ -102,7 +108,7 @@ func (s *Service) ValidateToken(tokenStr string) (*Claims, error) {
 			return s.sessionSecret, nil
 		}
 		return s.jwtSecret, nil
-	}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithIssuer("shorebird-auth"))
+	}, jwt.WithValidMethods([]string{"HS256"}), jwt.WithStrictDecoding(), jwt.WithIssuer("shorebird-auth"), jwt.WithExpirationRequired(), jwt.WithIssuedAt())
 	if err != nil {
 		return nil, err
 	}
@@ -111,6 +117,9 @@ func (s *Service) ValidateToken(tokenStr string) (*Claims, error) {
 	if !ok || !token.Valid {
 		return nil, jwt.ErrSignatureInvalid
 	}
+	if claims.Aud != "shorebird" {
+		return nil, jwt.ErrTokenInvalidClaims
+	}
 
 	return claims, nil
 }
@@ -118,7 +127,7 @@ func (s *Service) ValidateToken(tokenStr string) (*Claims, error) {
 // ParseBearer returns either signed claims or a digest for opaque key lookup.
 // Older clients also sent signed JWTs with the API key prefix.
 func (s *Service) ParseBearer(header string) (*Claims, string, error) {
-	if len(header) > MaxTokenLength+len("Bearer sb_api_") {
+	if len(header) > MaxTokenLength+len("Bearer sb_api_") || strings.ContainsAny(header, "\r\n") {
 		return nil, "", jwt.ErrTokenMalformed
 	}
 	parts := strings.Fields(header)

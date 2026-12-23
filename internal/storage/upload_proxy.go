@@ -20,15 +20,7 @@ type UploadProxyConfig struct {
 }
 
 func validUploadKey(scope, key string) bool {
-	if scope != "releases" && scope != "patches" || reservedObject(key) || key == "" || strings.ContainsAny(key, "\\\x00") {
-		return false
-	}
-	for _, part := range strings.Split(key, "/") {
-		if part == "" || part == "." || part == ".." {
-			return false
-		}
-	}
-	return true
+	return validObjectKey(scope, key) && !reservedObject(key)
 }
 func signUploadGrant(secret, scope, key string, expires, size int64) string {
 	mac := hmac.New(sha256.New, []byte(secret))

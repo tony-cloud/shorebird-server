@@ -19,11 +19,7 @@ func (s *LocalStore) RemoveFailedBuild(_ context.Context, key string) error {
 	if !buildObjectKey.MatchString(key) {
 		return os.ErrInvalid
 	}
-	path, err := s.objectPath("releases", key)
-	if err != nil {
-		return err
-	}
-	return os.Remove(path)
+	return s.removeObject("releases", key)
 }
 func (s *S3Store) RemoveFailedBuild(ctx context.Context, key string) error {
 	if !buildObjectKey.MatchString(key) {

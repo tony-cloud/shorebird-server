@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -74,6 +76,9 @@ func (s *S3Store) GeneratePublicDownloadURL(ctx context.Context, objectKey strin
 func (s *S3Store) UploadObject(ctx context.Context, objectKey string, reader io.Reader, size int64, contentType string, isPublic bool) error {
 	if reservedObject(objectKey) {
 		return ErrImmutable
+	}
+	if objectKey == "" || strings.ContainsRune(objectKey, '\\') || strings.IndexFunc(objectKey, unicode.IsControl) >= 0 {
+		return fmt.Errorf("invalid object key")
 	}
 	bucket := s.releaseBucket
 	if isPublic {
