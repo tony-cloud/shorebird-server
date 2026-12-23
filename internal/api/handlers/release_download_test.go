@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -20,7 +21,12 @@ import (
 
 func TestReleaseArtifactDownloadHTTPUsesPrivateLocalSignedURL(t *testing.T) {
 	f := newAPIFixture(t)
-	key := storage.GenerateReleaseStorageKey(f.app.ID.String(), f.release.Version, "ios", "xcarchive", "baseline +#?.zip")
+	filename := "baseline +#?.zip"
+	if runtime.GOOS == "windows" {
+		// '?' is invalid in NTFS filenames; still exercise spaces, '+', and '#'.
+		filename = "baseline +#!.zip"
+	}
+	key := storage.GenerateReleaseStorageKey(f.app.ID.String(), f.release.Version, "ios", "xcarchive", filename)
 	content := []byte("private baseline archive")
 	if err := f.objects.UploadObject(context.Background(), key, bytes.NewReader(content), int64(len(content)), "application/octet-stream", false); err != nil {
 		t.Fatal(err)

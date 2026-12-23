@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -103,8 +104,10 @@ func TestSettingsPersistAndValidate(t *testing.T) {
 	if err != nil || loaded != want {
 		t.Fatalf("persisted %+v %v", loaded, err)
 	}
-	if info, _ := os.Stat(s.opts.ConfigPath); info.Mode().Perm() != 0o600 {
-		t.Fatalf("settings mode %v", info.Mode())
+	if runtime.GOOS != "windows" {
+		if info, _ := os.Stat(s.opts.ConfigPath); info.Mode().Perm() != 0o600 {
+			t.Fatalf("settings mode %v", info.Mode())
+		}
 	}
 	for _, bad := range []Settings{{Channel: "beta", CheckIntervalSeconds: 3600}, {Channel: "stable", CheckIntervalSeconds: 59}, {Channel: "stable", CheckIntervalSeconds: 8 * 86400}} {
 		if err := s.Configure(bad); err == nil {
@@ -374,8 +377,10 @@ func TestAuditLogRotatesAndKeepsNewestFirst(t *testing.T) {
 	if _, err := os.Stat(path + ".1"); err != nil {
 		t.Fatal("no rotation")
 	}
-	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
-		t.Fatalf("mode %v", info.Mode())
+	if runtime.GOOS != "windows" {
+		if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+			t.Fatalf("mode %v", info.Mode())
+		}
 	}
 	if events, err := NewFileAuditor("").Recent(5); err != nil || len(events) != 0 {
 		t.Fatal("log-only auditor")

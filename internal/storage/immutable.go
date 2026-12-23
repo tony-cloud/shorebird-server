@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/minio/minio-go/v7"
@@ -103,6 +104,18 @@ func (s *LocalStore) persistImmutableLink(key string) error {
 }
 
 func syncDir(path string) error {
+	if runtime.GOOS == "windows" {
+		// Windows FlushFileBuffers on a directory handle returns ERROR_ACCESS_DENIED
+		// without SeBackupPrivilege; verify the directory exists after file Sync+Link.
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return os.ErrInvalid
+		}
+		return nil
+	}
 	d, e := os.Open(path)
 	if e != nil {
 		return e

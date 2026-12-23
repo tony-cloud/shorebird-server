@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -51,8 +52,10 @@ func TestMaintenanceSurface(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if info, _ := os.Stat(secretPath); info.Mode().Perm() != 0o600 {
-		t.Fatalf("secret mode %v", info.Mode())
+	if runtime.GOOS != "windows" {
+		if info, _ := os.Stat(secretPath); info.Mode().Perm() != 0o600 {
+			t.Fatalf("secret mode %v", info.Mode())
+		}
 	}
 	server := httptest.NewServer(s.Handler())
 	defer server.Close()

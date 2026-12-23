@@ -1,0 +1,11 @@
+* text=auto
+
+# Preserve exact LF bytes for frozen P4/P5 cryptographic, transport & TLS test fixtures on Windows.
+**/testdata/**/*.json text eol=lf
+**/testdata/**/*.yaml text eol=lf
+**/testdata/**/*.txt  text eol=lf
+**/testdata/**/*.pem  text eol=lf
+**/testdata/**/*.bin  binary
+**/testdata/**/*.zst  binary
+**/testdata/**/*.der  binary
+**/testdata/**/*.patch binary

@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -54,7 +55,7 @@ func LoadV3Config(path string) (*V3Config, error) {
 	}
 	defer f.Close()
 	st, e := f.Stat()
-	if e != nil || st.Mode().Perm()&0077 != 0 || !st.Mode().IsRegular() {
+	if e != nil || (runtime.GOOS != "windows" && st.Mode().Perm()&0077 != 0) || !st.Mode().IsRegular() {
 		return nil, bad
 	}
 	raw, e := io.ReadAll(io.LimitReader(f, (1<<20)+1))
