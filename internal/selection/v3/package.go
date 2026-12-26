@@ -200,7 +200,11 @@ func VerifyPackage(raw []byte, release, t Object, opt VerifyOptions) (*PackagePr
 			require((len(pins) > 0) == (!dev && platform == p), "scope_mismatch")
 		}
 		runtime := t["runtime_profile"]
-		if runtime == "native-aot" {
+		if runtime == IOSAOTLink {
+			_, base := y["aot_patch_base_snapshot_hash"]
+			_, abi := y["aot_patch_host_abi"]
+			require(release["security_profile"] == "hardened" && y["aot_patch_runtime_mode"] == IOSAOTLink && !base && !abi, "scope_mismatch")
+		} else if runtime == "native-aot" {
 			require(get("aot_patch_runtime_mode", "native-aot") == "native-aot" && y["aot_patch_base_snapshot_hash"] == nil && y["aot_patch_host_abi"] == nil, "scope_mismatch")
 		} else {
 			require(y["aot_patch_runtime_mode"] == "dart-bytecode-interpreter" && eq(y["aot_patch_base_snapshot_hash"], t["base_artifact_hash"]) && eq(y["aot_patch_host_abi"], t["host_abi_hash"]), "scope_mismatch")

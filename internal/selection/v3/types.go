@@ -12,10 +12,23 @@ import (
 const nativeEncryption = "transport-aes-256-gcm"
 const interpreterEncryption = "artifact-aes-256-gcm"
 
+const IOSAOTLink = "ios-aot-link"
+
+// UsesNativeTransport selects per-grant delivery encryption and native-key proofs.
+func UsesNativeTransport(o Object) bool {
+	return o["runtime_profile"] == "native-aot" || o["runtime_profile"] == IOSAOTLink
+}
+
 func profile(o Object) {
 	require((o["security_profile"] == "hardened-diversified") == (o["diversification_profile_id"] != nil), "scope_mismatch")
 }
 func target(o Object) {
+	if o["runtime_profile"] == IOSAOTLink {
+		require(o["platform"] == "ios" && o["arch"] == "aarch64", "scope_mismatch")
+		if supplement, packaged := o["supplement"]; packaged {
+			require(supplement != nil, "scope_mismatch")
+		}
+	}
 	require((o["runtime_profile"] == "interpreter-full") == (o["host_abi_hash"] != nil), "scope_mismatch")
 }
 func interval(o Object, a, b string) {
@@ -56,7 +69,7 @@ func delegation(o Object) {
 	var targets []string
 	for _, t := range objects(o["targets"]) {
 		target(t)
-		require(t["runtime_profile"] != "native-aot" || r["security_profile"] == "hardened", "scope_mismatch")
+		require(!UsesNativeTransport(t) || r["security_profile"] == "hardened", "scope_mismatch")
 		targets = append(targets, t["platform"].(string)+"/"+t["arch"].(string))
 		blob(t["primary"].(Object), PackageLimit)
 		if t["supplement"] != nil {
@@ -94,10 +107,14 @@ func artifact(o Object) {
 	r := o["release"].(Object)
 	profile(r)
 	target(o)
-	native := o["runtime_profile"] == "native-aot"
+	native := UsesNativeTransport(o)
 	encryption(o, native)
 	if native {
-		require(r["security_profile"] == "hardened" && o["format"] == "native-aot-image-v1", "scope_mismatch")
+		format := "native-aot-image-v1"
+		if o["runtime_profile"] == IOSAOTLink {
+			format = "ios-aot-link-vmcode-v1"
+		}
+		require(r["security_profile"] == "hardened" && o["format"] == format, "scope_mismatch")
 	} else {
 		require(o["format"] == "open-aot-vmcode-encrypted-v1", "scope_mismatch")
 		blob(o["artifact"].(Object), TransportLimit)
@@ -108,7 +125,7 @@ func q(o Object) {
 	target(o)
 	profile(o)
 	prior(o["prior"].(Object))
-	require(o["runtime_profile"] != "native-aot" || o["security_profile"] == "hardened", "scope_mismatch")
+	require(!UsesNativeTransport(o) || o["security_profile"] == "hardened", "scope_mismatch")
 }
 func targetSemantics(t Object, native bool) {
 	if t["kind"] == "base" {
@@ -123,7 +140,7 @@ func descriptor(o Object) {
 	target(s)
 	interval(o, "not_before", "offline_valid_until")
 	t := o["target"].(Object)
-	targetSemantics(t, s["runtime_profile"] == "native-aot")
+	targetSemantics(t, UsesNativeTransport(s))
 	require(t["kind"] != "base" || (o["variant_id"] == "free" && o["license_type"] == "free"), "scope_mismatch")
 }
 func grant(o Object) {

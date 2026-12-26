@@ -80,7 +80,7 @@ func VerifySelection(doc, statement Object, a *Authority, request Object, now, n
 			until, cap := d["offline_valid_until"], v["offline_expires_at"]
 			require(cap == nil || (until != nil && number(until) <= number(cap)), "grant_expired")
 			delivery := p["delivery"].(Object)
-			if v["runtime_profile"] == "native-aot" {
+			if UsesNativeTransport(v) {
 				enc, ok := delivery["encryption"].(Object)
 				require(ok && number(delivery["wire"].(Object)["size"]) == 16+number(v["transport"].(Object)["size"]), "artifact_unapproved")
 				require(bytes.Equal(unbase(enc["aad"].(string), 1536, -1, base64.RawURLEncoding), DeliveryAAD(g, v, enc["delivery_nonce"].(string))), "artifact_unapproved")

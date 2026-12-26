@@ -75,7 +75,7 @@ func (o *operation) makeDelivery(p deviceSelection) (wire, record obj) {
 	raw := func() []byte { defer r.Close(); return get(io.ReadAll(io.LimitReader(r, n+1))) }()
 	need(int64(len(raw)) == n && v3.Hash(raw) == t["sha256"], "artifact_unapproved")
 	record = obj{"key": key, "wire": t, "encryption": nil}
-	if s["runtime_profile"] == "native-aot" {
+	if v3.UsesNativeTransport(s) {
 		if existing != nil {
 			record = readObj(data(existing))
 			b := record["wire"].(obj)
@@ -178,7 +178,7 @@ func (o *operation) keyContext(tx *db.AuthorityTx, c obj) obj {
 	need(issuedDelivery != nil, "entitlement_denied")
 	stop(a.CheckOnlineKey(val(issuedDelivery, "online_key_id"), now))
 	if c["action"] == "native-key" {
-		need(s.Payload["runtime_profile"] == "native-aot", "entitlement_denied")
+		need(v3.UsesNativeTransport(s.Payload), "entitlement_denied")
 		delivery := o.record(tx, "v3_deliveries", v3.GrantDigest(g))
 		need(delivery != nil && delivery["encryption"] != nil, "entitlement_denied")
 		enc := delivery["encryption"].(obj)
@@ -186,7 +186,7 @@ func (o *operation) keyContext(tx *db.AuthorityTx, c obj) obj {
 		need(enc["key_id"] == c["requested_key_id"] && base64.RawURLEncoding.EncodeToString(aad) == enc["aad"], "entitlement_denied")
 		result["aad"] = enc["aad"]
 	} else {
-		need(s.Payload["runtime_profile"] != "native-aot" && s.Payload["artifact_key_id"] == c["requested_key_id"], "entitlement_denied")
+		need(!v3.UsesNativeTransport(s.Payload) && s.Payload["artifact_key_id"] == c["requested_key_id"], "entitlement_denied")
 	}
 	return result
 }
