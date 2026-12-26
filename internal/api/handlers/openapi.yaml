@@ -754,6 +754,13 @@ paths:
     patch:
       operationId: updateRelease
       tags: [releases]
+      description: |
+        Patch groups apply to the entire release. Adding groups preserves
+        existing memberships. Each release can join up to 10 groups and each
+        group can contain up to 50 releases. Group delivery requires protocol 1.
+        Protocol 3 requires the activation request with its authority preconditions.
+        Include patch_groups with 1 to 10 names to add memberships atomically
+        with the platform status change. Omit the field to leave groups unchanged.
       parameters:
         - $ref: '#/components/parameters/AppId'
         - $ref: '#/components/parameters/ReleaseId'
@@ -770,9 +777,16 @@ paths:
           content:
             application/json:
               schema: {$ref: '/api/v1/schemas/selection-v3.json#/$defs/activation-response'}
-          description: Protocol 3 activation receipt.
+          description: |
+            Protocol 3 activation receipt. If supplied, patch_groups echoes
+            the submitted names in request order. Replaying the same request
+            returns the original receipt without changing membership again.
         '204':
           description: Updated release.
+        '400':
+          description: Malformed request or invalid patch group name.
+        '409':
+          description: Authority conflict, changed request under the same request ID or patch group limit exceeded.
     delete:
       operationId: deleteRelease
       tags: [releases]

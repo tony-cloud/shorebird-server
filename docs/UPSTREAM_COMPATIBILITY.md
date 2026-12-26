@@ -1,6 +1,6 @@
 # Upstream CLI compatibility
 
-This guide uses Shorebird CLI 1.6.159 (`9cbfa1ae`) as the reference for
+This guide uses Shorebird CLI 1.6.162 (upstream main at `9789b051`) as the reference for
 management requests. The [OpenAPI reference](../internal/api/handlers/openapi.yaml)
 lists the routes and payloads. Management paths start at `/api/v1`. Paths starting with `/auth` are absolute. App operations
 are relative to `/apps/{appId}` unless otherwise specified.
@@ -81,6 +81,30 @@ iOS release platform. Choose `production` to record `source: user`,
 The server has no store feed. Automatic status has no production source,
 even when the platform is active. These settings do not change delivery.
 
+### Patch group membership
+
+Pass `--patch-group beta --patch-group internal` to `shorebird release` to add
+the release to both groups when it becomes active. With this fork's CLI, pass
+the flags to `shorebird release-finalize` when you activate a staged release.
+
+Inspect membership with `shorebird patch-groups list` and
+`shorebird patch-groups info`. Change it later with `shorebird patch-groups add`
+or `shorebird patch-groups remove`. The API accepts release IDs or versions
+at `POST /patch-groups/{groupName}/releases`.
+
+Membership applies to the whole release across all platforms and selection
+protocols. The server creates missing groups and keeps existing memberships.
+The limits are 10 groups per release and 50 releases per group.
+Only protocol 1 supports group delivery actions.
+
+This fork extends the protocol 3 activation PATCH with optional `patch_groups`.
+Send the names alongside the authority generation, digest, request ID and
+complete architecture set.
+Supply 1 to 10 names or omit the field. Activation and membership commit
+together. The receipt echoes the submitted names in order, including repeats.
+Retry with the same request ID and body to recover the original receipt.
+Read the release for its current memberships.
+
 ## Patch controls by selection protocol
 
 **Protocol 1** supports mutable channel and platform controls.
@@ -97,8 +121,7 @@ even when the platform is active. These settings do not change delivery.
   increasing `rollout_steps`, each with a positive `duration_minutes` except
   the final 100% step. Weekend pause moves weekend deadlines to Monday
   midnight in `rollout_timezone` (default UTC).
-- **Group releases within an app.** Add releases by ID or version under
-  `/patch-groups/{groupName}/releases`. Group promotion, percentage rollout,
+- **Deliver to a group.** Group promotion, percentage rollout,
   rollback and rollforward act atomically on the latest uploaded patch for
   each selected active release platform. Check for mismatched channels or
   patch states if the action fails. Group rollback skips unpatched members

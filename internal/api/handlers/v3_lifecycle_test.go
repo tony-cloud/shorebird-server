@@ -958,6 +958,7 @@ func (f *serviceFixture) assignmentRevocation(t *testing.T) {
 }
 
 func TestV3ServiceSQLite(t *testing.T) {
+	t.Run("activation_groups", func(t *testing.T) { newServiceFixture(t, newAPIFixture(t), true).activationGroups(t) })
 	t.Run("assignment_revocation", func(t *testing.T) { newServiceFixture(t, newAPIFixture(t), true).assignmentRevocation(t) })
 	t.Run("release_admission", func(t *testing.T) { newServiceFixture(t, newAPIFixture(t), true).releaseAdmission(t) })
 	t.Run("upload_retry", func(t *testing.T) { newServiceFixture(t, newAPIFixture(t), true).artifactUploadRetry(t) })
@@ -973,7 +974,7 @@ func TestV3ServicePostgres(t *testing.T) {
 		}
 		t.Skip("set SHOREBIRD_TEST_POSTGRES_DSN to a disposable database")
 	}
-	for _, run := range []string{"release_admission", "upload_retry", "assignment_revocation", "native", "interpreter"} {
+	for _, run := range []string{"activation_groups", "release_admission", "upload_retry", "assignment_revocation", "native", "interpreter"} {
 		t.Run(run, func(t *testing.T) {
 			ctx := context.Background()
 			conn := get(pgx.Connect(ctx, dsn))
@@ -994,6 +995,8 @@ func TestV3ServicePostgres(t *testing.T) {
 			}
 			f := newServiceFixture(t, newAPIFixtureForStore(t, store, ""), run != "interpreter")
 			switch run {
+			case "activation_groups":
+				f.activationGroups(t)
 			case "assignment_revocation":
 				f.assignmentRevocation(t)
 			case "release_admission":

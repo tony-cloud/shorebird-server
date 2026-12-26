@@ -79,6 +79,10 @@ func reqBody(r *http.Request, kind string, limit int) obj {
 	return get(v3.Parse(kind, raw, limit))
 }
 func v3Error(w http.ResponseWriter, err error) {
+	if errors.Is(err, db.ErrPatchGroupName) || errors.Is(err, db.ErrPatchGroupLimit) {
+		patchGroupFailure(w, err)
+		return
+	}
 	status, code := 503, "service_unavailable"
 	var e v3.Error
 	if errors.As(err, &e) {
@@ -132,7 +136,11 @@ func (s *v3Service) op(r *http.Request, release *db.ReleaseRow) *operation {
 	return o
 }
 func (o *operation) tx(f func(*db.AuthorityTx)) {
-	stop(o.svc.db.AuthorityTransaction(o.r.Context(), o.release.ID, func(tx *db.AuthorityTx) error {
+	transact := o.svc.db.AuthorityTransaction
+	if _, grouped := o.body["patch_groups"]; grouped {
+		transact = o.svc.db.GroupedAuthorityTransaction
+	}
+	stop(transact(o.r.Context(), o.release.ID, func(tx *db.AuthorityTx) error {
 		return guarded(func() {
 			need(tx.Release.AppID == o.release.AppID && tx.Release.Version == o.release.Version, "scope_mismatch")
 			if o.requireActive {

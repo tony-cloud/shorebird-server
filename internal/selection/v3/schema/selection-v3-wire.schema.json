@@ -1678,6 +1678,18 @@
           },
           "minItems": 0,
           "maxItems": 4
+        },
+        "patch_groups": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^\\u0000-\\u001F\\u007F]*$",
+            "minLength": 1,
+            "maxLength": 65536,
+            "description": "1 to 65536 UTF-8 bytes."
+          },
+          "minItems": 1,
+          "maxItems": 10
         }
       }
     },
@@ -1738,6 +1750,18 @@
           },
           "minItems": 0,
           "maxItems": 4
+        },
+        "patch_groups": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[^\\u0000-\\u001F\\u007F]*$",
+            "minLength": 1,
+            "maxLength": 65536,
+            "description": "1 to 65536 UTF-8 bytes."
+          },
+          "minItems": 1,
+          "maxItems": 10
         }
       }
     },

@@ -75,7 +75,16 @@ func (o *operation) activate() obj {
 		if !active {
 			o.refreshGrants(tx, a)
 		}
-		return obj{"platform": p, "status": o.body["status"], "arches": o.body["arches"]}
+		receipt := obj{"platform": p, "status": o.body["status"], "arches": o.body["arches"]}
+		if groups, ok := o.body["patch_groups"].([]any); ok {
+			names := make([]string, len(groups))
+			for i, name := range groups {
+				names[i] = name.(string)
+			}
+			stop(tx.AttachPatchGroups(names))
+			receipt["patch_groups"] = groups
+		}
+		return receipt
 	})
 }
 func (o *operation) eligibility() obj {

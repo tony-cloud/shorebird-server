@@ -13,13 +13,22 @@ import (
 
 type AuthorityStore interface {
 	AuthorityTransaction(context.Context, int, func(*AuthorityTx) error) error
+	GroupedAuthorityTransaction(context.Context, int, func(*AuthorityTx) error) error
 }
 
 // AuthorityTx holds the release lock. All reads used to decide eligibility use this transaction.
 type AuthorityTx struct {
-	ctx     context.Context
-	tx      selectionTx
-	Release ReleaseRow
+	ctx          context.Context
+	tx           selectionTx
+	Release      ReleaseRow
+	groupsLocked bool
+}
+
+func (t *AuthorityTx) AttachPatchGroups(names []string) error {
+	if !t.groupsLocked {
+		return errors.New("patch group membership requires an app lock")
+	}
+	return attachReleaseGroups(t.ctx, t.tx, t.Release.AppID, t.Release.ID, names)
 }
 
 func (t *AuthorityTx) Row(q string, args ...any) scanRow { return t.tx.row(t.ctx, q, args...) }
@@ -28,8 +37,14 @@ func (t *AuthorityTx) Rows(q string, args ...any) (selectionRows, error) {
 	return t.tx.rows(t.ctx, q, args...)
 }
 func NoRow(err error) bool { return errors.Is(err, sql.ErrNoRows) || errors.Is(err, pgx.ErrNoRows) }
-func runAuthority(ctx context.Context, id int, tx selectionTx, f func(*AuthorityTx) error) error {
-	if err := lockServiceReleaseApp(ctx, tx, id); err != nil {
+func runAuthority(ctx context.Context, id int, tx selectionTx, grouped bool, f func(*AuthorityTx) error) error {
+	// Membership limits span releases. Lock the app first, in the same
+	// order as other group writes, without serializing device checks.
+	if grouped {
+		if err := lockApp(ctx, tx, releaseAppID, id, false); err != nil {
+			return err
+		}
+	} else if err := lockServiceReleaseApp(ctx, tx, id); err != nil {
 		return err
 	}
 	var release ReleaseRow
@@ -39,7 +54,7 @@ func runAuthority(ctx context.Context, id int, tx selectionTx, f func(*Authority
 	if release.SelectionProtocol != 3 {
 		return ErrSelectionProtocol
 	}
-	return f(&AuthorityTx{ctx, tx, release})
+	return f(&AuthorityTx{ctx: ctx, tx: tx, Release: release, groupsLocked: grouped})
 }
 func retryAuthority(ctx context.Context, attempt func() error) error {
 	for i := 0; ; i++ {
@@ -56,31 +71,24 @@ func retryAuthority(ctx context.Context, attempt func() error) error {
 		}
 	}
 }
-func (s *SqliteStore) AuthorityTransaction(ctx context.Context, id int, f func(*AuthorityTx) error) error {
+func authorityTransaction(ctx context.Context, store transactionStore, id int, grouped bool, f func(*AuthorityTx) error) error {
 	return retryAuthority(ctx, func() error {
-		tx, e := s.db.BeginTx(ctx, nil)
-		if e != nil {
-			return e
-		}
-		defer tx.Rollback()
-		if e = runAuthority(ctx, id, sqliteSelectionTx{tx}, f); e != nil {
-			return e
-		}
-		return tx.Commit()
+		return store.withTx(ctx, func(tx selectionTx) error {
+			return runAuthority(ctx, id, tx, grouped, f)
+		})
 	})
 }
+func (s *SqliteStore) AuthorityTransaction(ctx context.Context, id int, f func(*AuthorityTx) error) error {
+	return authorityTransaction(ctx, s, id, false, f)
+}
 func (s *PgStore) AuthorityTransaction(ctx context.Context, id int, f func(*AuthorityTx) error) error {
-	return retryAuthority(ctx, func() error {
-		tx, e := s.pool.Begin(ctx)
-		if e != nil {
-			return e
-		}
-		defer tx.Rollback(ctx)
-		if e = runAuthority(ctx, id, pgSelectionTx{tx}, f); e != nil {
-			return e
-		}
-		return tx.Commit(ctx)
-	})
+	return authorityTransaction(ctx, s, id, false, f)
+}
+func (s *SqliteStore) GroupedAuthorityTransaction(ctx context.Context, id int, f func(*AuthorityTx) error) error {
+	return authorityTransaction(ctx, s, id, true, f)
+}
+func (s *PgStore) GroupedAuthorityTransaction(ctx context.Context, id int, f func(*AuthorityTx) error) error {
+	return authorityTransaction(ctx, s, id, true, f)
 }
 
 // Existing patch readers see rollback state from the release's authority.
