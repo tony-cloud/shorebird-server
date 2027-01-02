@@ -8,10 +8,10 @@ import (
 )
 
 // Older supervisors preserve Previous when promoting a trial but drop unknown
-// journal fields. Only policy1 backups understand archive, rollout and platform
-// selection. An untagged backup may ignore those restrictions.
+// journal fields. Policy2 also requires an empty users table for bootstrap.
+// Older builds may recreate the original admin after an email change.
 func (i FileInstaller) policyBackupPrefix() string {
-	return filepath.Base(i.Executable) + ".previous-policy1-"
+	return filepath.Base(i.Executable) + ".previous-policy2-"
 }
 
 func (i FileInstaller) compatibleBackup(name string) bool {

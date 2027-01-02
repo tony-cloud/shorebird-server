@@ -15,6 +15,14 @@ import (
 )
 
 func TestLegacyTrialWritesWithInactiveUpdater(t *testing.T) {
+	for _, backup := range []string{"server.previous-1", "server.previous-policy1-1"} {
+		t.Run(backup, func(t *testing.T) {
+			testLegacyTrialWrites(t, backup)
+		})
+	}
+}
+
+func testLegacyTrialWrites(t *testing.T, backup string) {
 	exe := filepath.Join(t.TempDir(), "server")
 	image := []byte("new")
 	if err := os.WriteFile(exe, image, 0o600); err != nil {
@@ -22,8 +30,8 @@ func TestLegacyTrialWritesWithInactiveUpdater(t *testing.T) {
 	}
 	save := func(state string) {
 		t.Helper()
-		journal := fmt.Sprintf(`{"state":%q,"previous":"server.previous-1","old_version":"v1.0.0","new_version":%q,"new_hash":"%x","old_hash":"%x"}`,
-			state, version.Current(), sha256.Sum256(image), sha256.Sum256([]byte("old")))
+		journal := fmt.Sprintf(`{"state":%q,"previous":%q,"old_version":"v1.0.0","new_version":%q,"new_hash":"%x","old_hash":"%x"}`,
+			state, backup, version.Current(), sha256.Sum256(image), sha256.Sum256([]byte("old")))
 		if err := os.WriteFile(exe+".update.json", []byte(journal), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -78,7 +86,15 @@ func TestLegacyTrialWritesWithInactiveUpdater(t *testing.T) {
 	save("trial")
 	env.supervised = true
 	handler = env.guardTrialWrites(next)
-	check(handler, mutation, http.StatusServiceUnavailable)
+	writes := []string{
+		mutation, "POST /api/v1/users/me/email/begin", "POST /api/v1/users/me/email/finish",
+		"POST /api/v1/admin/users/1/admin",
+	}
+	for _, request := range writes {
+		check(handler, request, http.StatusServiceUnavailable)
+	}
 	save("healthy")
-	check(handler, mutation, http.StatusNoContent)
+	for _, request := range writes {
+		check(handler, request, http.StatusNoContent)
+	}
 }

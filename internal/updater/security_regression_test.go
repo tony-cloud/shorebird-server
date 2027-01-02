@@ -284,10 +284,10 @@ func TestWatchdogRollbackAndJournalIntegrity(t *testing.T) {
 	installer3, _, _ := installedFixture(t, stateTrial)
 	validHash := strings.Repeat("a", 64)
 	for name, body := range map[string]string{
-		"unknown field":  `{"state":"trial","previous":"shorebird-server.previous-policy1-1","old_hash":"` + validHash + `","new_hash":"` + validHash + `","extra":1}`,
-		"trailing json":  `{"state":"trial","previous":"shorebird-server.previous-policy1-1","old_hash":"` + validHash + `","new_hash":"` + validHash + `"} {}`,
-		"non-hex hash":   `{"state":"trial","previous":"shorebird-server.previous-policy1-1","old_hash":"` + strings.Repeat("z", 64) + `","new_hash":"` + validHash + `"}`,
-		"uppercase hash": `{"state":"trial","previous":"shorebird-server.previous-policy1-1","old_hash":"` + strings.Repeat("A", 64) + `","new_hash":"` + validHash + `"}`,
+		"unknown field":  `{"state":"trial","previous":"shorebird-server.previous-policy2-1","old_hash":"` + validHash + `","new_hash":"` + validHash + `","extra":1}`,
+		"trailing json":  `{"state":"trial","previous":"shorebird-server.previous-policy2-1","old_hash":"` + validHash + `","new_hash":"` + validHash + `"} {}`,
+		"non-hex hash":   `{"state":"trial","previous":"shorebird-server.previous-policy2-1","old_hash":"` + strings.Repeat("z", 64) + `","new_hash":"` + validHash + `"}`,
+		"uppercase hash": `{"state":"trial","previous":"shorebird-server.previous-policy2-1","old_hash":"` + strings.Repeat("A", 64) + `","new_hash":"` + validHash + `"}`,
 		"backslash prev": `{"state":"trial","previous":"shorebird-server.previous-1\\..\\evil","old_hash":"` + validHash + `","new_hash":"` + validHash + `"}`,
 	} {
 		if err := os.WriteFile(installer3.journalPath(), []byte(body), 0o600); err != nil {

@@ -19,11 +19,18 @@ password or add another administrator. If you change the administrator's
 email in the dashboard, restarting the server leaves the account at its
 new address.
 
-Before rolling back to an older server, check its bootstrap behavior.
 Older versions may recreate the original administrator with the initial
-password if no user has the address in `DEFAULT_ADMIN_EMAIL`.
-For those versions, set the variable to the current address of an existing
-administrator before starting the older binary.
+password if no user has the address in `DEFAULT_ADMIN_EMAIL`. During a
+[self-update](SELF_UPDATE.md#transaction-trial-and-rollback) from an untagged
+or `policy1` build, the server rejects email and administrator role changes
+with HTTP 503. Retry after the trial succeeds. The watchdog can restore the
+old build if the trial fails. The updater excludes it from manual rollback.
+
+Reinstalling an older binary by hand bypasses this protection. Before a
+deliberate downgrade, stop the service and its supervisor. Restore the
+matching database backup and set `DEFAULT_ADMIN_EMAIL` to the current address
+of an existing administrator in that database. Restart the entire service.
+Restarting only the child can leave it with the supervisor's old environment.
 
 ## Configure outgoing email
 

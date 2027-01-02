@@ -28,7 +28,7 @@ Supported platforms (asset names): `shorebird-server-linux-amd64`,
 
 The executable's directory must be writable by the service account: the new
 image is staged there (same filesystem, atomic rename), and the journal
-`<executable>.update.json`, the previous image `<executable>.previous-policy1-<nanos>`
+`<executable>.update.json`, the previous image `<executable>.previous-policy2-<nanos>`
 and `VERSION` live next to it. Recommended Linux layout (see
 `deploy/systemd/shorebird-server.service`):
 
@@ -168,7 +168,7 @@ core is in maintenance the installer uses the maintenance route instead.
    probed with `--version` (15 s, supervisor variables removed); it must print
    exactly the signed version (`binary_version_mismatch` otherwise).
 2. The journal `<executable>.update.json` is written as `prepared` with both
-   SHA-256 hashes, the executable is renamed to `.previous-policy1-<nanos>`, the staged
+   SHA-256 hashes, the executable is renamed to `.previous-policy2-<nanos>`, the staged
    image renamed into place, and the journal set to `trial`. `VERSION` follows.
    An interruption at any point is resolved at the next start by comparing the
    installed hash with the journal.
@@ -202,11 +202,17 @@ during this transition. Stop other writers and do not run a mixed-version
 fleet against the same database. The watchdog restores only the executable.
 Database migrations stay applied.
 
-Older servers can open the migrated database but ignore app archives,
-rollout limits and platform-specific patch numbers. Their backups have names
-like `<executable>.previous-<nanos>`. When upgrading from one of these servers,
-the server pauses writes until the supervisor records `healthy`
-for that exact trial. A failed trial can still restore the old binary safely.
+Untagged backups (`<executable>.previous-<nanos>`) may ignore app archives,
+rollout limits and platform-specific patch numbers. Servers tagged `policy1`
+support those policies, but both generations can recreate the bootstrap
+administrator after an email change.
+
+When upgrading from either generation, the server pauses writes, including
+email changes and administrator grants or revocations, until the supervisor
+records `healthy` for that exact trial. If the trial fails, the watchdog can
+still restore the old binary. Backups tagged `policy2` allow writes throughout
+the trial and support manual rollback.
+
 Reads, health probes, device patch checks and events, device key and authority
 requests, login, token refresh and updater controls remain available. Other
 mutations return `503 update_trial_in_progress` with `Retry-After`.
@@ -218,10 +224,13 @@ or invalid journal also blocks writes. Restore its permissions or recover the
 matching journal and images from backup, then restart the service. Removing
 a pending journal discards the watchdog's rollback protection.
 
-The server never offers an untagged backup for manual rollback. To downgrade
-to a legacy version, stop the service and restore both the old binary and its
-matching pre-upgrade database backup. Backups tagged `policy1` support these
-policies, so upgrades within that generation allow writes throughout the trial.
+The updater excludes untagged and `policy1` backups from manual rollback,
+even after promotion. Installing an older binary by hand bypasses that check.
+For a deliberate downgrade, stop the whole service, including the supervisor.
+Restore the old binary and matching pre-upgrade database backup. Set
+`DEFAULT_ADMIN_EMAIL` to an existing administrator's address in the restored
+database, then restart the whole service so the supervisor and child both
+use the updated environment. See [account security](ACCOUNT_SECURITY.md).
 
 The server signs session JWTs with a separate signing key. Binaries that
 predate sessions cannot accept these tokens. If a failed trial restores

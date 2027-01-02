@@ -110,7 +110,7 @@ func (b bytesSource) Download(_ context.Context, _ *Release, w io.Writer) error 
 // hash-bound v1 backup, as a successful install leaves it.
 func installedFixture(t *testing.T, state string) (FileInstaller, string, string) {
 	t.Helper()
-	return installedWithBackup(t, state, "shorebird-server.previous-policy1-1")
+	return installedWithBackup(t, state, "shorebird-server.previous-policy2-1")
 }
 
 func installedWithBackup(t *testing.T, state, backup string) (FileInstaller, string, string) {

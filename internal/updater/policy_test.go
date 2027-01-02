@@ -7,31 +7,33 @@ import (
 )
 
 func TestLegacyBackupNeverOfferedForManualRollback(t *testing.T) {
-	for _, state := range []string{stateTrial, stateHealthy} {
-		t.Run(state, func(t *testing.T) {
-			installer, oldHash, newHash := installedWithBackup(t, state, "shorebird-server.previous-1")
-			s, restarts := newTestService(t, installer.CurrentVersion, &fakeSource{}, installer, newTestKey(t).trust)
-			if previous, ok := installer.RollbackInfo(); ok || previous != "" || s.Status().RollbackVersion != "" {
-				t.Fatal("incompatible rollback advertised")
-			}
-			if err := s.Rollback("v2.0.0", "v1.0.0"); err == nil || err.Error() != "rollback_unavailable" {
-				t.Fatalf("service rollback: %v", err)
-			}
-			if err := installer.ManualRollback(); err == nil || err.Error() != "rollback_unavailable" {
-				t.Fatalf("installer rollback: %v", err)
-			}
-			if hash, _ := fileHash(installer.Executable); hash != newHash || restarts.Load() != 0 {
-				t.Fatal("refused rollback changed the running image")
-			}
-			if state == stateTrial {
-				if err := installer.Rollback(); err != nil {
-					t.Fatal(err)
+	for _, backup := range []string{"shorebird-server.previous-1", "shorebird-server.previous-policy1-1"} {
+		for _, state := range []string{stateTrial, stateHealthy} {
+			t.Run(backup+"/"+state, func(t *testing.T) {
+				installer, oldHash, newHash := installedWithBackup(t, state, backup)
+				s, restarts := newTestService(t, installer.CurrentVersion, &fakeSource{}, installer, newTestKey(t).trust)
+				if previous, ok := installer.RollbackInfo(); ok || previous != "" || s.Status().RollbackVersion != "" {
+					t.Fatal("incompatible rollback advertised")
 				}
-				if hash, _ := fileHash(installer.Executable); hash != oldHash || installer.JournalState() != stateRolledBack {
-					t.Fatal("watchdog did not restore the legacy image")
+				if err := s.Rollback("v2.0.0", "v1.0.0"); err == nil || err.Error() != "rollback_unavailable" {
+					t.Fatalf("service rollback: %v", err)
 				}
-			}
-		})
+				if err := installer.ManualRollback(); err == nil || err.Error() != "rollback_unavailable" {
+					t.Fatalf("installer rollback: %v", err)
+				}
+				if hash, _ := fileHash(installer.Executable); hash != newHash || restarts.Load() != 0 {
+					t.Fatal("refused rollback changed the running image")
+				}
+				if state == stateTrial {
+					if err := installer.Rollback(); err != nil {
+						t.Fatal(err)
+					}
+					if hash, _ := fileHash(installer.Executable); hash != oldHash || installer.JournalState() != stateRolledBack {
+						t.Fatal("watchdog did not restore the legacy image")
+					}
+				}
+			})
+		}
 	}
 }
 
@@ -80,7 +82,7 @@ func TestTrialWriteGuardStartup(t *testing.T) {
 	if i.TrialWriteGuard() != nil {
 		t.Fatal("same-generation trial blocked")
 	}
-	for _, name := range []string{"shorebird-server.previous-policy1-", "shorebird-server.previous-policy1-other", "shorebird-server.previous-policy2-1"} {
+	for _, name := range []string{"shorebird-server.previous-policy2-", "shorebird-server.previous-policy2-other", "shorebird-server.previous-policy3-1"} {
 		if i.compatibleBackup(name) {
 			t.Errorf("accepted unknown backup %s", name)
 		}

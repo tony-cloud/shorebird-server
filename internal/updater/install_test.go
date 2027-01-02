@@ -40,7 +40,7 @@ func TestInstallKeepsHashBoundPreviousImage(t *testing.T) {
 	if hash, _ := fileHash(filepath.Join(dir, txn.Previous)); hash != oldHash {
 		t.Fatal("previous image not kept")
 	}
-	if !strings.HasPrefix(txn.Previous, "shorebird-server.previous-policy1-") || !installer.compatibleBackup(txn.Previous) {
+	if !strings.HasPrefix(txn.Previous, "shorebird-server.previous-policy2-") || !installer.compatibleBackup(txn.Previous) {
 		t.Fatalf("backup missing policy generation: %s", txn.Previous)
 	}
 	if v, _ := os.ReadFile(filepath.Join(dir, "VERSION")); string(v) != "v1.1.0\n" {
