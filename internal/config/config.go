@@ -68,11 +68,14 @@ type AuthConfig struct {
 
 // EmailConfig holds SMTP configuration for account emails.
 type EmailConfig struct {
-	Host     string
-	Port     string
-	Username string
-	Password string
-	From     string
+	MasterKey string
+	CAFile    string
+	TLSMode   string
+	Host      string
+	Port      string
+	Username  string
+	Password  string
+	From      string
 }
 
 // AdminConfig holds bootstrap admin configuration.
@@ -161,11 +164,14 @@ func Load() *Config {
 			TokenDuration:            24 * time.Hour,
 		},
 		Email: EmailConfig{
-			Host:     envOrDefault("SMTP_HOST", ""),
-			Port:     envOrDefault("SMTP_PORT", "587"),
-			Username: envOrDefault("SMTP_USERNAME", ""),
-			Password: envOrDefault("SMTP_PASSWORD", ""),
-			From:     envOrDefault("SMTP_FROM", "shorebird@localhost"),
+			MasterKey: os.Getenv("SMTP_MASTER_KEY"),
+			CAFile:    os.Getenv("SMTP_CA_FILE"),
+			TLSMode:   os.Getenv("SMTP_TLS_MODE"),
+			Host:      envOrDefault("SMTP_HOST", ""),
+			Port:      envOrDefault("SMTP_PORT", "587"),
+			Username:  envOrDefault("SMTP_USERNAME", ""),
+			Password:  envOrDefault("SMTP_PASSWORD", ""),
+			From:      envOrDefault("SMTP_FROM", "shorebird@localhost"),
 		},
 		Admin: AdminConfig{
 			Email:    envOrDefault("DEFAULT_ADMIN_EMAIL", "admin@example.com"),

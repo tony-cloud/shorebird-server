@@ -23,6 +23,7 @@ type AccountSecurityStore interface {
 	LinkSSOUser(ctx context.Context, issuer, subject string, userID int) error
 	GetMFA(ctx context.Context, userID int) (MFAState, error)
 	SaveMFA(ctx context.Context, userID int, state MFAState) error
+	ResetMFA(ctx context.Context, userID int, version int64) error
 }
 
 type MFAState struct {
@@ -183,6 +184,12 @@ func (s *PgStore) SaveMFA(ctx context.Context, userID int, state MFAState) error
 }
 
 func saveMFA(ctx context.Context, s transactionStore, userID int, state MFAState) error {
+	return s.withTx(ctx, func(tx selectionTx) error {
+		return saveMFATx(ctx, tx, userID, state)
+	})
+}
+
+func saveMFATx(ctx context.Context, tx selectionTx, userID int, state MFAState) error {
 	if state.PasskeysJSON == "" {
 		state.PasskeysJSON = "[]"
 	}
@@ -190,20 +197,38 @@ func saveMFA(ctx context.Context, s transactionStore, userID int, state MFAState
 		state.RecoveryHashesJSON = "[]"
 	}
 	// Keep the version even after all factors are removed so a stale write cannot restore them.
+	args := []any{state.EmailEnabled, state.PasskeysJSON, state.RecoveryHashesJSON, userID}
+	query := `INSERT INTO account_mfa (email_enabled,passkeys_json,recovery_hashes_json,user_id,version)
+		VALUES ($1,$2,$3,$4,1) ON CONFLICT (user_id) DO NOTHING RETURNING version`
+	if state.Version != 0 {
+		query = `UPDATE account_mfa SET email_enabled=$1,passkeys_json=$2,recovery_hashes_json=$3,
+			version=version+1 WHERE user_id=$4 AND version=$5 RETURNING version`
+		args = append(args, state.Version)
+	}
+	err := tx.row(ctx, query, args...).Scan(&state.Version)
+	if NoRow(err) {
+		return ErrMFAConflict
+	}
+	return err
+}
+
+func (s *SqliteStore) ResetMFA(ctx context.Context, userID int, version int64) error {
+	return resetMFA(ctx, s, userID, version)
+}
+
+func (s *PgStore) ResetMFA(ctx context.Context, userID int, version int64) error {
+	return resetMFA(ctx, s, userID, version)
+}
+
+func resetMFA(ctx context.Context, s transactionStore, userID int, version int64) error {
 	return s.withTx(ctx, func(tx selectionTx) error {
-		args := []any{state.EmailEnabled, state.PasskeysJSON, state.RecoveryHashesJSON, userID}
-		query := `INSERT INTO account_mfa (email_enabled,passkeys_json,recovery_hashes_json,user_id,version)
-			VALUES ($1,$2,$3,$4,1) ON CONFLICT (user_id) DO NOTHING RETURNING version`
-		if state.Version != 0 {
-			query = `UPDATE account_mfa SET email_enabled=$1,passkeys_json=$2,recovery_hashes_json=$3,
-				version=version+1 WHERE user_id=$4 AND version=$5 RETURNING version`
-			args = append(args, state.Version)
+		if err := saveMFATx(ctx, tx, userID, MFAState{Version: version}); err != nil {
+			return err
 		}
-		err := tx.row(ctx, query, args...).Scan(&state.Version)
-		if NoRow(err) {
-			return ErrMFAConflict
+		if err := tx.exec(ctx, "DELETE FROM auth_sessions WHERE user_id=$1", userID); err != nil {
+			return err
 		}
-		return err
+		return tx.exec(ctx, "DELETE FROM account_tokens WHERE user_id=$1 AND token_type='refresh'", userID)
 	})
 }
 

@@ -68,6 +68,7 @@ func checkAccountSecurity(t *testing.T, s identityTestStore, migrate func() erro
 	t.Run("EmailLookup", func(t *testing.T) { checkAccountEmails(t, s, admin.ID) })
 	t.Run("Invitations", func(t *testing.T) { checkInvitations(t, s, admin.ID, id) })
 	t.Run("MFA", func(t *testing.T) { checkMFA(t, s, id, admin.ID) })
+	t.Run("ResetMFA", func(t *testing.T) { checkResetMFA(t, s, admin.ID) })
 	t.Run("SSO", func(t *testing.T) { checkSSOLinks(t, s, id, admin.ID) })
 }
 
@@ -293,5 +294,82 @@ func checkSSOLinks(t *testing.T, s Store, id, other int) {
 		if got, err := s.GetSSOUserID(ctx, issuer, "subject"); err != nil || got != want {
 			t.Fatalf("%s user = %d, %v, want %d", issuer, got, err, want)
 		}
+	}
+}
+
+func checkResetMFA(t *testing.T, s Store, other int) {
+	ctx := t.Context()
+	id, err := s.CreateUser(ctx, "reset@example.test", "Reset", "password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkUserEmailVerified(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	factors := MFAState{EmailEnabled: true, PasskeysJSON: `[{"id":"key"}]`, RecoveryHashesJSON: `["digest"]`}
+	expiry := time.Now().Add(time.Hour)
+	for prefix, uid := range map[string]int{"target": id, "other": other} {
+		if err := s.SaveMFA(ctx, uid, factors); err != nil {
+			t.Fatal(err)
+		}
+		for _, origin := range []string{"cli", "console", "legacy"} {
+			session := LoginSession{ID: prefix + origin, UserID: uid, Origin: origin, ExpiresAt: expiry}
+			if err := s.CreateSession(ctx, session, prefix+origin+"-hash"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, kind := range []string{"refresh", "password_reset", "email_verification"} {
+			if err := s.CreateAccountToken(ctx, uid, prefix+kind, kind, expiry); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	factors.Version = 1
+	if err := s.ResetMFA(ctx, id, 0); !errors.Is(err, ErrMFAConflict) {
+		t.Fatalf("stale reset: %v", err)
+	}
+	if got, err := s.GetMFA(ctx, id); err != nil || got != factors {
+		t.Fatalf("factors after stale reset: %+v, %v", got, err)
+	}
+	if list, err := s.ListSessions(ctx, id); err != nil || len(list) != 3 {
+		t.Fatalf("sessions after stale reset: %+v, %v", list, err)
+	}
+	if err := s.ResetMFA(ctx, id, factors.Version); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveMFA(ctx, id, factors); !errors.Is(err, ErrMFAConflict) {
+		t.Fatalf("stale factor restored after reset: %v", err)
+	}
+	cleared := MFAState{Version: 2, PasskeysJSON: "[]", RecoveryHashesJSON: "[]"}
+	if got, err := s.GetMFA(ctx, id); err != nil || got != cleared {
+		t.Fatalf("reset factors: %+v, %v", got, err)
+	}
+	if got, err := s.GetMFA(ctx, other); err != nil || got != factors {
+		t.Fatalf("other factors: %+v, %v", got, err)
+	}
+	if u, err := s.GetUserByID(ctx, id); err != nil || u.Email != "reset@example.test" || !u.EmailVerified || u.PasswordHash != "password" {
+		t.Fatalf("user after reset: %+v, %v", u, err)
+	}
+	for _, origin := range []string{"cli", "console", "legacy"} {
+		if _, err := s.UseSession(ctx, id, "target"+origin); !NoRow(err) {
+			t.Fatalf("%s session after reset: %v", origin, err)
+		}
+		if _, err := s.FindRefreshSession(ctx, "target"+origin+"-hash"); !NoRow(err) {
+			t.Fatalf("%s refresh after reset: %v", origin, err)
+		}
+		if session, err := s.FindRefreshSession(ctx, "other"+origin+"-hash"); err != nil || session.UserID != other {
+			t.Fatalf("other %s session after reset: %+v, %v", origin, session, err)
+		}
+	}
+	if _, err := s.ConsumeAccountToken(ctx, "targetrefresh", "refresh"); !NoRow(err) {
+		t.Fatalf("legacy refresh after reset: %v", err)
+	}
+	for _, kind := range []string{"password_reset", "email_verification"} {
+		if _, err := s.ConsumeAccountToken(ctx, "target"+kind, kind); err != nil {
+			t.Fatalf("%s token after reset: %v", kind, err)
+		}
+	}
+	if _, err := s.ConsumeAccountToken(ctx, "otherrefresh", "refresh"); err != nil {
+		t.Fatalf("other legacy refresh after reset: %v", err)
 	}
 }

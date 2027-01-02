@@ -223,10 +223,8 @@ func TestPatchLifecycleHTTPIsScopedAndIdempotent(t *testing.T) {
 }
 func TestOAuthRefreshHTTPRotatesOpaqueTokensAndRejectsReplay(t *testing.T) {
 	f := newAPIFixture(t)
-	globalCodeStore.mu.Lock()
-	globalCodeStore.codes["integration-code"] = authCodeEntry{email: "owner@example.test", expiresAt: time.Now().Add(time.Minute)}
-	globalCodeStore.mu.Unlock()
-	form := url.Values{"grant_type": {"authorization_code"}, "code": {"integration-code"}}
+	code := cliFormCode(t, f, "owner@example.test")
+	form := url.Values{"grant_type": {"authorization_code"}, "code": {code}}
 	status, body := f.request(t, "POST", "/auth/token", "", "application/x-www-form-urlencoded", form.Encode())
 	if status != 200 {
 		t.Fatalf("exchange %d %s", status, body)

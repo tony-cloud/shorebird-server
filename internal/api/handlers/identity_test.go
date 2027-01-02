@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -137,7 +136,7 @@ func TestLoginSessionIdentityAndRevocation(t *testing.T) {
 	identityRequest(t, f, "POST", "/auth/token", "", refreshForm(renew.RefreshToken), 400)
 	identityRequest(t, f, "POST", "/auth/refresh", "", refreshJSON(renew.RefreshToken), 401)
 	identityRequest(t, f, "GET", identitySessions, second.Token, "", 200)
-	cli := identityCLI(t, f, globalCodeStore.set("owner@example.test"))
+	cli := identityCLI(t, f, cliFormCode(t, f, "owner@example.test"))
 	identityRequest(t, f, "DELETE", identitySessions+"/"+identitySID(t, f, cli.AccessToken), second.Token, "", 204)
 	identityRequest(t, f, "GET", identityKeys, cli.AccessToken, "", 401)
 	identityRequest(t, f, "POST", "/auth/token", "", refreshForm(cli.RefreshToken), 400)
@@ -154,7 +153,7 @@ func TestLoginSessionIdentityAndRevocation(t *testing.T) {
 
 func TestCLIAndLegacyRefreshNeverGrantConsoleAccess(t *testing.T) {
 	f := newAPIFixture(t)
-	cli := identityCLI(t, f, globalCodeStore.set("owner@example.test"))
+	cli := identityCLI(t, f, cliFormCode(t, f, "owner@example.test"))
 	const old = "old-account-token"
 	if err := f.db.CreateAccountToken(t.Context(), f.ownerID, hashToken(old), "refresh", time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
@@ -189,7 +188,7 @@ func TestPersonalAndServiceKeyHTTP(t *testing.T) {
 	console := identityLogin(t, f, "owner@example.test").Token
 	other := identityLogin(t, f, "outsider@example.test").Token
 	member := identityLogin(t, f, "reader@example.test").Token
-	cli := identityCLI(t, f, globalCodeStore.set("owner@example.test")).AccessToken
+	cli := identityCLI(t, f, cliFormCode(t, f, "owner@example.test")).AccessToken
 	base := fmt.Sprintf("/api/v1/organizations/%d/service-accounts", f.app.OrganizationID)
 	create := func(name string) string {
 		result := identityDecode[struct{ ID int64 }](t, identityRequest(t, f, "POST", base, cli, fmt.Sprintf(`{"name":%q}`, name), 201))
@@ -267,7 +266,7 @@ func TestSSOSessionOrigin(t *testing.T) {
 		case "/api/login/oauth/access_token":
 			io.WriteString(w, `{"access_token":"sso-access"}`)
 		case "/api/get-account":
-			io.WriteString(w, `{"email":"owner@example.test"}`)
+			io.WriteString(w, `{"email":"owner@example.test","id":"provider-owner","email_verified":true}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -276,18 +275,21 @@ func TestSSOSessionOrigin(t *testing.T) {
 	if err := f.db.SetSetting(t.Context(), "casdoor_endpoint", provider.URL); err != nil {
 		t.Fatal(err)
 	}
-	body := identityRequest(t, f, "GET", "/auth/sso/callback?code=web", "", "", 200)
+	if err := f.db.SetSetting(t.Context(), "casdoor_client_id", "console-test"); err != nil {
+		t.Fatal(err)
+	}
+	res := followSSO(t, f, "", 200)
+	body, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
 	m := regexp.MustCompile(`'shorebird_token', "([^"]+)"`).FindSubmatch(body)
 	if len(m) != 2 {
 		t.Fatal("missing SSO access token")
 	}
 	identityRequest(t, f, "POST", identityKeys, string(m[1]), `{"name":"web"}`, 201)
-	state := base64.RawURLEncoding.EncodeToString([]byte("continue=https%3A%2F%2Fexample.test%2Fcallback"))
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	res, err := client.Get(f.server.URL + "/auth/sso/callback?code=cli&state=" + state)
-	if err != nil {
-		t.Fatal(err)
-	}
+	res = followSSO(t, f, cliCallback, 302)
 	defer res.Body.Close()
 	location, err := res.Location()
 	if res.StatusCode != 302 || err != nil || location.Query().Get("code") == "" {

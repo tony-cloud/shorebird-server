@@ -100,6 +100,12 @@ func NewRouterWithOptions(authService *authpkg.Service, database db.Store, store
 
 	// --- Auth routes ---
 	r.Route("/auth", func(r chi.Router) {
+		r.Use(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "no-store")
+				next.ServeHTTP(w, r)
+			})
+		})
 		r.Get("/login", authHandler.LoginPage)
 		r.Post("/login", authHandler.LoginPage)
 		r.Get("/public-settings", authHandler.PublicSettings)
@@ -107,13 +113,16 @@ func NewRouterWithOptions(authService *authpkg.Service, database db.Store, store
 		r.Post("/register", authHandler.Register)
 		r.Post("/verify-email/request", authHandler.RequestVerificationEmail)
 		r.Get("/verify-email", authHandler.VerifyEmail)
+		r.Post("/email/confirm", authHandler.VerifyEmail)
 		r.Post("/password-reset/request", authHandler.RequestPasswordReset)
 		r.Get("/password-reset", authHandler.PasswordResetPage)
 		r.Post("/password-reset", authHandler.ResetPassword)
 		r.Get("/sso/login", authHandler.SSOLogin)
 		r.Get("/sso/callback", authHandler.SSOCallback)
 		r.Post("/refresh", authHandler.Refresh)
+		r.Post("/invitations/accept", authHandler.AcceptInvitation)
 		registerIdentityRoutes(r, authHandler, authMw)
+		registerMFARoutes(r, authHandler, authMw)
 	})
 
 	// --- API v1 routes ---
@@ -138,6 +147,8 @@ func NewRouterWithOptions(authService *authpkg.Service, database db.Store, store
 			publish := write.With(requireActiveApp(database))
 			registerBuildAssetsRoutes(read, database, store, signingHandler, baseURL)
 			registerDirectoryRoutes(r, database)
+			registerAdminAccountRoutes(r, adminHandler, authHandler)
+			r.With(requireLogin, requireConsoleLogin).Post("/admin/users/{userId}/mfa/reset", authHandler.resetMFA)
 
 			// Users
 			r.Get("/plan", userHandler.BillingUnavailable)
@@ -242,7 +253,6 @@ func NewRouterWithOptions(authService *authpkg.Service, database db.Store, store
 
 			// Admin: user listing
 			r.Get("/admin/users", adminHandler.ListUsers)
-			r.Post("/admin/users/{userId}/verify-email", adminHandler.VerifyUserEmail)
 			r.Post("/admin/users/{userId}/admin", adminHandler.SetUserAdmin)
 			r.Get("/admin/settings", adminHandler.GetSettings)
 			r.Put("/admin/settings", adminHandler.UpdateSettings)
@@ -264,9 +274,14 @@ func NewRouterWithOptions(authService *authpkg.Service, database db.Store, store
 	webDir := findWebDir()
 	if webDir != "" {
 		fileServer := http.FileServer(http.Dir(webDir))
-		r.Handle("/web/*", http.StripPrefix("/web/", fileServer))
+		assets := http.StripPrefix("/web/", fileServer)
+		r.HandleFunc("/web/*", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-cache")
+			assets.ServeHTTP(w, r)
+		})
 
 		index := func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-cache")
 			http.ServeFile(w, r, filepath.Join(webDir, "index.html"))
 		}
 		r.Get("/", index)

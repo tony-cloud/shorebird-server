@@ -1,47 +1,58 @@
+// Package email delivers account mail over authenticated TLS connections.
 package email
 
 import (
-	"fmt"
-	"log"
+	"context"
+	"crypto/tls"
+	"errors"
+	"net"
+	"net/mail"
 	"net/smtp"
 	"strings"
+	"time"
+	"unicode"
 )
 
-// Config contains SMTP settings for outbound account emails.
-type Config struct {
-	Host     string
-	Port     string
-	Username string
-	Password string
-	From     string
-}
+var (
+	ErrNotConfigured  = errors.New("SMTP is not configured")
+	ErrDelivery       = errors.New("SMTP delivery failed")
+	ErrInvalidMessage = errors.New("invalid mail address or subject")
+)
 
-// Mailer sends account emails. When SMTP is not configured, it logs the
-// message body so local self-hosted installs still expose verification links.
-type Mailer struct {
-	cfg Config
-}
-
-// NewMailer creates a Mailer.
-func NewMailer(cfg Config) *Mailer {
-	if cfg.Port == "" {
-		cfg.Port = "587"
+// NormalizeAddress accepts one plain mailbox, without display names or headers.
+func NormalizeAddress(raw string) (string, bool) {
+	if strings.IndexFunc(raw, unicode.IsControl) >= 0 {
+		return "", false
 	}
-	if cfg.From == "" {
-		cfg.From = "shorebird@localhost"
+	addr := strings.TrimSpace(raw)
+	parsed, err := mail.ParseAddress(addr)
+	if err != nil || parsed.Address != addr || len(addr) > 254 || strings.IndexFunc(addr, unicode.IsSpace) >= 0 {
+		return "", false
 	}
-	return &Mailer{cfg: cfg}
+	return strings.ToLower(addr), true
 }
 
-// Send sends a plain-text email.
 func (m *Mailer) Send(to, subject, body string) error {
-	if m == nil || m.cfg.Host == "" {
-		log.Printf("email disabled; would send to %s subject %q:\n%s", to, subject, body)
-		return nil
-	}
+	return m.SendContext(context.Background(), to, subject, body)
+}
 
+// SendContext never returns the SMTP server's text. It can echo credentials,
+// message contents, or other sensitive details even in protocol errors.
+func (m *Mailer) SendContext(ctx context.Context, to, subject, body string) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	cfg, err := m.load(ctx)
+	if err != nil || !cfg.valid() {
+		return ErrNotConfigured
+	}
+	_, ok := NormalizeAddress(to)
+	if !ok || strings.IndexFunc(subject, unicode.IsControl) >= 0 {
+		return ErrInvalidMessage
+	}
+	// Legacy accounts can differ only in mailbox case. Deliver to the recorded address.
+	to = strings.TrimSpace(to)
 	msg := strings.Join([]string{
-		"From: " + m.cfg.From,
+		"From: " + cfg.From,
 		"To: " + to,
 		"Subject: " + subject,
 		"MIME-Version: 1.0",
@@ -50,10 +61,50 @@ func (m *Mailer) Send(to, subject, body string) error {
 		body,
 	}, "\r\n")
 
-	addr := fmt.Sprintf("%s:%s", m.cfg.Host, m.cfg.Port)
-	var auth smtp.Auth
-	if m.cfg.Username != "" {
-		auth = smtp.PlainAuth("", m.cfg.Username, m.cfg.Password, m.cfg.Host)
+	var dialer net.Dialer
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(cfg.Host, cfg.Port))
+	if err != nil {
+		return ErrDelivery
 	}
-	return smtp.SendMail(addr, auth, m.cfg.From, []string{to}, []byte(msg))
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		return ErrDelivery
+	}
+
+	security := &tls.Config{ServerName: cfg.Host, RootCAs: m.cfg.RootCAs, MinVersion: tls.VersionTLS12}
+	var transport net.Conn = conn
+	if cfg.TLSMode == "tls" {
+		transport = tls.Client(conn, security)
+	}
+	client, err := smtp.NewClient(transport, cfg.Host)
+	if err != nil {
+		return ErrDelivery
+	}
+	defer client.Close()
+	if cfg.TLSMode == "starttls" {
+		if ok, _ := client.Extension("STARTTLS"); !ok || client.StartTLS(security) != nil {
+			return ErrDelivery
+		}
+	}
+	if cfg.Username != "" {
+		if err := client.Auth(smtp.PlainAuth("", cfg.Username, cfg.Password, cfg.Host)); err != nil {
+			return ErrDelivery
+		}
+	}
+	if client.Mail(cfg.From) != nil || client.Rcpt(to) != nil {
+		return ErrDelivery
+	}
+	writer, err := client.Data()
+	if err != nil {
+		return ErrDelivery
+	}
+	if _, err := writer.Write([]byte(msg)); err != nil || writer.Close() != nil {
+		return ErrDelivery
+	}
+	// The server accepted the message at DATA completion. QUIT cannot undo it.
+	_ = client.Quit()
+	return nil
 }

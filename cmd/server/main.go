@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -78,6 +80,24 @@ func runCore(ctx context.Context, env *coreEnv) (exitCode int, fail *startupFail
 		}
 	}
 
+	var smtpKey []byte
+	if cfg.Email.MasterKey != "" {
+		var err error
+		smtpKey, err = base64.StdEncoding.DecodeString(cfg.Email.MasterKey)
+		if err != nil || len(smtpKey) != 32 || bytes.Equal(smtpKey, signingMasterKey) ||
+			cfg.Email.MasterKey == cfg.Auth.JWTSecret || string(smtpKey) == cfg.Auth.JWTSecret {
+			return 0, operatorFailure("SMTP_KEY_INVALID", "config", "Set SMTP_MASTER_KEY to an independent base64-encoded 32-byte random key", nil)
+		}
+	}
+	var smtpRoots *x509.CertPool
+	if cfg.Email.CAFile != "" {
+		pem, err := os.ReadFile(cfg.Email.CAFile)
+		smtpRoots = x509.NewCertPool()
+		if err != nil || !smtpRoots.AppendCertsFromPEM(pem) {
+			return 0, operatorFailure("SMTP_CA_INVALID", "config", "Set SMTP_CA_FILE to a readable PEM certificate bundle", nil)
+		}
+	}
+
 	// --- Database ---
 	var dsn string
 	switch cfg.DB.Driver {
@@ -122,13 +142,15 @@ func runCore(ctx context.Context, env *coreEnv) (exitCode int, fail *startupFail
 
 	// --- Auth ---
 	authService := auth.NewService(cfg.Auth.JWTSecret, cfg.Auth.TokenDuration)
-	mailer := email.NewMailer(email.Config{
+	mailer := email.NewManagedMailer(email.Config{
 		Host:     cfg.Email.Host,
 		Port:     cfg.Email.Port,
 		Username: cfg.Email.Username,
 		Password: cfg.Email.Password,
 		From:     cfg.Email.From,
-	})
+		TLSMode:  cfg.Email.TLSMode,
+		RootCAs:  smtpRoots,
+	}, database, smtpKey)
 
 	// --- Storage ---
 	store, err := storage.NewStore(storage.Config{

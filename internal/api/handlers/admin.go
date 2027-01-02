@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shorebird-server/internal/api/middleware"
 	"github.com/shorebird-server/internal/db"
+	"github.com/shorebird-server/internal/email"
 	"github.com/shorebird-server/internal/models"
 )
 
@@ -179,22 +180,6 @@ func (h *AdminHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *AdminHandler) VerifyUserEmail(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
-		return
-	}
-	userID, err := strconv.Atoi(chi.URLParam(r, "userId"))
-	if err != nil {
-		respondError(w, http.StatusBadRequest, "Invalid user ID", nil)
-		return
-	}
-	if err := h.DB.MarkUserEmailVerified(r.Context(), userID); err != nil {
-		respondError(w, http.StatusInternalServerError, "Failed to verify user email", nil)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
 func (h *AdminHandler) SetUserAdmin(w http.ResponseWriter, r *http.Request) {
 	if !h.requireAdmin(w, r) {
 		return
@@ -278,8 +263,11 @@ func (h *AdminHandler) requireAdmin(w http.ResponseWriter, r *http.Request) bool
 }
 
 func redactedSettings(settings map[string]string) map[string]string {
-	out := map[string]string{}
+	out := map[string]string{"registration_enabled": "false", "sso_registration_enabled": "false"}
 	for k, v := range settings {
+		if k == email.SettingKey {
+			continue
+		}
 		if k == "casdoor_client_secret" && v != "" {
 			out[k] = "********"
 			continue

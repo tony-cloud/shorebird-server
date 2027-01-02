@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -27,17 +28,21 @@ type authCodeStore struct {
 }
 
 type authCodeEntry struct {
-	email     string
-	expiresAt time.Time
+	email           string
+	version         int64
+	userID          int
+	passwordBinding string
+	expiresAt       time.Time
 }
 
 var globalCodeStore = &authCodeStore{codes: make(map[string]authCodeEntry)}
 
-func (s *authCodeStore) set(email string) string {
+func (s *authCodeStore) issue(user *db.UserRow, version int64) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	code := generateCode()
-	s.codes[code] = authCodeEntry{email: email, expiresAt: time.Now().Add(5 * time.Minute)}
+	s.codes[code] = authCodeEntry{email: user.Email, userID: user.ID, version: version,
+		passwordBinding: hashToken(user.PasswordHash), expiresAt: time.Now().Add(5 * time.Minute)}
 	for c, e := range s.codes {
 		if time.Now().After(e.expiresAt) {
 			delete(s.codes, c)
@@ -46,16 +51,16 @@ func (s *authCodeStore) set(email string) string {
 	return code
 }
 
-func (s *authCodeStore) validate(code string) (string, bool) {
+func (s *authCodeStore) validate(code string) (authCodeEntry, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	entry, ok := s.codes[code]
 	if !ok || time.Now().After(entry.expiresAt) {
 		delete(s.codes, code)
-		return "", false
+		return authCodeEntry{}, false
 	}
 	delete(s.codes, code)
-	return entry.email, true
+	return entry, true
 }
 
 func generateCode() string {
@@ -81,25 +86,32 @@ type AuthHandler struct {
 	AuthService   *auth.Service
 	Mailer        *email.Mailer
 	BaseURL       string
+	challenges    challengeStore
+	ssoStates     challengeStore
+	reauth        reauthLimiter
+	loginLocks    [64]sync.RWMutex
 }
 
 type casdoorProfile struct {
-	Email string
-	Name  string
+	Email         string
+	Name          string
+	Subject       string
+	EmailVerified bool
 }
 
 // LoginPage handles GET /auth/login — OAuth HTML login form.
 func (h *AuthHandler) LoginPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	continueURL := r.URL.Query().Get("continue")
-	if continueURL == "" {
-		respondError(w, http.StatusBadRequest, "Missing continue parameter", nil)
+	if !validCLICallback(continueURL) {
+		respondError(w, http.StatusBadRequest, "Invalid CLI callback", nil)
 		return
 	}
 
 	if r.Method == http.MethodPost {
-		email := r.FormValue("email")
-		password := r.FormValue("password")
+		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+		email := r.PostFormValue("email")
+		password := r.PostFormValue("password")
 		if email == "" || password == "" {
 			serveLoginHTML(w, continueURL, "Email and password are required.", h.ssoEnabled(r))
 			return
@@ -113,8 +125,7 @@ func (h *AuthHandler) LoginPage(w http.ResponseWriter, r *http.Request) {
 			serveLoginHTML(w, continueURL, "Verify your email address before signing in.", h.ssoEnabled(r))
 			return
 		}
-		code := globalCodeStore.set(user.Email)
-		http.Redirect(w, r, fmt.Sprintf("%s?code=%s", continueURL, code), http.StatusFound)
+		h.beginSignIn(w, r, user, loginTarget{browser: true, callback: continueURL})
 		return
 	}
 
@@ -150,18 +161,29 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 				respondError(w, http.StatusBadRequest, "Missing code parameter", nil)
 				return
 			}
-			email, valid := globalCodeStore.validate(code)
+			entry, valid := globalCodeStore.validate(code)
 			if !valid {
 				respondError(w, http.StatusBadRequest, "Invalid or expired authorization code", strPtr("Request a new code from /auth/login"))
 				return
 			}
-			user, err := h.DB.GetUserByEmail(r.Context(), email)
+			user, err := h.DB.GetUserByEmail(r.Context(), entry.email)
 			if err != nil {
 				respondError(w, http.StatusInternalServerError, "User not found", nil)
 				return
 			}
 			if !user.EmailVerified {
 				respondError(w, http.StatusForbidden, "Email verification required", strPtr("Verify your email address before signing in."))
+				return
+			}
+			lock := h.loginLock(user.ID)
+			lock.RLock()
+			defer lock.RUnlock()
+			state, ok := h.loadFactors(w, r, user.ID)
+			if !ok {
+				return
+			}
+			if entry.version != state.Version || entry.userID != user.ID || entry.passwordBinding != hashToken(user.PasswordHash) {
+				respondError(w, http.StatusBadRequest, "Account settings changed. Restart CLI sign-in.", nil)
 				return
 			}
 			h.issueCredentials(w, r, user, nil, "cli", "", true)
@@ -192,17 +214,12 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusUnauthorized, "Invalid email or password", nil)
 		return
 	}
-	if !user.EmailVerified {
-		respondError(w, http.StatusForbidden, "Email verification required", strPtr("Verify your email address before signing in."))
-		return
-	}
-
-	h.issueCredentials(w, r, user, nil, "console", "", false)
+	h.beginSignIn(w, r, user, loginTarget{})
 }
 
 // Register handles POST /auth/register
 func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
-	if !h.boolSetting(r, "registration_enabled", true) {
+	if !h.boolSetting(r, "registration_enabled", false) {
 		respondError(w, http.StatusForbidden, "Registration is disabled", nil)
 		return
 	}
@@ -220,6 +237,20 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	address, ok := email.NormalizeAddress(req.Email)
+	if !ok || len(req.Password) < 6 || len(req.Password) > 72 {
+		respondError(w, http.StatusBadRequest, "Enter a valid email and a password of 6 to 72 bytes.", nil)
+		return
+	}
+	req.Email = address
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" {
+		req.Name = address
+	}
+	if !h.Mailer.Configured(r.Context()) {
+		respondError(w, http.StatusServiceUnavailable, "Email verification is unavailable. Contact the administrator.", nil)
+		return
+	}
 	passwordHash, err := auth.HashPassword(req.Password)
 	if err != nil {
 		respondError(w, http.StatusInternalServerError, "Failed to hash password", nil)
@@ -228,7 +259,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 
 	userID, err := h.DB.CreateUser(r.Context(), req.Email, req.Name, passwordHash)
 	if err != nil {
-		respondError(w, http.StatusConflict, "User already exists", strPtr(err.Error()))
+		respondError(w, http.StatusConflict, "User already exists", nil)
 		return
 	}
 
@@ -244,7 +275,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.sendVerificationEmail(r, userID, req.Email); err != nil {
-		respondError(w, http.StatusInternalServerError, "Failed to send verification email", strPtr(err.Error()))
+		respondError(w, http.StatusInternalServerError, "Could not send verification email. Request another link before signing in.", nil)
 		return
 	}
 
@@ -256,8 +287,8 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 
 func (h *AuthHandler) PublicSettings(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, map[string]interface{}{
-		"registration_enabled":     h.boolSetting(r, "registration_enabled", true),
-		"sso_registration_enabled": h.boolSetting(r, "sso_registration_enabled", true),
+		"registration_enabled":     h.boolSetting(r, "registration_enabled", false),
+		"sso_registration_enabled": h.boolSetting(r, "sso_registration_enabled", false),
 		"sso_only_registration":    h.boolSetting(r, "sso_only_registration", false),
 		"sso_enabled":              h.ssoEnabled(r),
 	})
@@ -280,6 +311,17 @@ func (h *AuthHandler) RequestVerificationEmail(w http.ResponseWriter, r *http.Re
 
 func (h *AuthHandler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 	token := r.URL.Query().Get("token")
+	if r.Method == http.MethodPost {
+		var req struct {
+			Token string `json:"token"`
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		if decodeJSON(r, &req) != nil {
+			respondError(w, http.StatusBadRequest, "Invalid request body", nil)
+			return
+		}
+		token = req.Token
+	}
 	if token == "" {
 		respondError(w, http.StatusBadRequest, "Missing token", nil)
 		return
@@ -291,6 +333,10 @@ func (h *AuthHandler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := h.DB.MarkUserEmailVerified(r.Context(), row.UserID); err != nil {
 		respondError(w, http.StatusInternalServerError, "Failed to verify email", nil)
+		return
+	}
+	if r.Method == http.MethodPost {
+		respondJSON(w, http.StatusOK, map[string]string{"message": "Email verified. You can sign in now."})
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -309,7 +355,7 @@ func (h *AuthHandler) RequestPasswordReset(w http.ResponseWriter, r *http.Reques
 		token := generateURLToken()
 		if err := h.DB.CreateAccountToken(r.Context(), user.ID, hashToken(token), "password_reset", time.Now().Add(time.Hour)); err == nil {
 			resetURL := fmt.Sprintf("%s/auth/password-reset?token=%s", h.publicBaseURL(r), url.QueryEscape(token))
-			_ = h.Mailer.Send(user.Email, "Reset your Shorebird password", "Use this link to reset your password:\n\n"+resetURL+"\n\nThis link expires in 1 hour.")
+			_ = h.Mailer.SendContext(r.Context(), user.Email, "Reset your Shorebird password", "Use this link to reset your password:\n\n"+resetURL+"\n\nThis link expires in 1 hour.")
 		}
 	}
 	respondJSON(w, http.StatusOK, map[string]string{"message": "If the account exists, a password reset email has been sent."})
@@ -348,86 +394,7 @@ func (h *AuthHandler) PasswordResetPage(w http.ResponseWriter, r *http.Request) 
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Reset Password</title>
 <style>*{box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f8fafc;display:flex;align-items:center;justify-content:center;min-height:100vh}.card{background:white;border:1px solid #e2e8f0;border-radius:8px;padding:32px;width:100%%;max-width:420px}label{display:block;font-size:13px;font-weight:600;color:#64748b;margin:14px 0 5px}input{width:100%%;padding:10px;border:1px solid #e2e8f0;border-radius:8px}button{margin-top:18px;width:100%%;padding:12px;border:0;border-radius:8px;background:#0891b2;color:white;font-weight:600}.msg{font-size:14px;margin-top:14px}</style></head>
 <body><div class="card"><h2>Reset Password</h2><form id="f"><input type="hidden" id="token" value="%s"><label for="password">New password</label><input type="password" id="password" minlength="6" required><button type="submit">Update password</button><div class="msg" id="msg"></div></form></div>
-<script>document.getElementById('f').addEventListener('submit',async e=>{e.preventDefault();const res=await fetch('/auth/password-reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:document.getElementById('token').value,password:document.getElementById('password').value})});const data=await res.json().catch(()=>({message:'Password updated'}));document.getElementById('msg').textContent=res.ok?'Password updated. You can sign in now.':(data.message||'Failed to update password');});</script></body></html>`, token)
-}
-
-func (h *AuthHandler) SSOLogin(w http.ResponseWriter, r *http.Request) {
-	settings, _ := h.DB.ListSettings(r.Context())
-	endpoint := strings.TrimRight(settings["casdoor_endpoint"], "/")
-	clientID := settings["casdoor_client_id"]
-	if endpoint == "" || clientID == "" {
-		respondError(w, http.StatusBadRequest, "SSO is not configured", nil)
-		return
-	}
-	continueURL := r.URL.Query().Get("continue")
-	mode := r.URL.Query().Get("mode")
-	values := url.Values{}
-	values.Set("client_id", clientID)
-	values.Set("response_type", "code")
-	values.Set("scope", "openid profile email")
-	values.Set("redirect_uri", h.publicBaseURL(r)+"/auth/sso/callback")
-	if settings["casdoor_organization"] != "" {
-		values.Set("organization", settings["casdoor_organization"])
-	}
-	state := base64.RawURLEncoding.EncodeToString([]byte(url.Values{"continue": {continueURL}, "mode": {mode}}.Encode()))
-	values.Set("state", state)
-	http.Redirect(w, r, endpoint+"/login/oauth/authorize?"+values.Encode(), http.StatusFound)
-}
-
-func (h *AuthHandler) SSOCallback(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	code := r.URL.Query().Get("code")
-	if code == "" {
-		respondError(w, http.StatusBadRequest, "Missing SSO code", nil)
-		return
-	}
-	stateValues := url.Values{}
-	if raw := r.URL.Query().Get("state"); raw != "" {
-		if decoded, err := base64.RawURLEncoding.DecodeString(raw); err == nil {
-			stateValues, _ = url.ParseQuery(string(decoded))
-		}
-	}
-	profile, err := h.exchangeCasdoorProfile(r, code)
-	if err != nil {
-		respondError(w, http.StatusBadGateway, "SSO login failed", nil)
-		return
-	}
-	user, err := h.DB.GetUserByEmail(r.Context(), profile.Email)
-	if err != nil {
-		if !h.boolSetting(r, "sso_registration_enabled", true) {
-			respondError(w, http.StatusForbidden, "SSO registration is disabled", nil)
-			return
-		}
-		passwordHash, _ := auth.HashPassword(generateURLToken())
-		userID, err := h.DB.CreateUser(r.Context(), profile.Email, profile.Name, passwordHash)
-		if err != nil {
-			respondError(w, http.StatusInternalServerError, "Failed to create SSO user", strPtr(err.Error()))
-			return
-		}
-		_ = h.DB.MarkUserEmailVerified(r.Context(), userID)
-		orgID, err := h.DB.CreateOrganization(r.Context(), profile.Name+"'s Org", "team")
-		if err == nil {
-			_ = h.DB.AddUserToOrganization(r.Context(), userID, orgID, "admin")
-		}
-		user, _ = h.DB.GetUserByID(r.Context(), userID)
-	}
-	if user == nil || !user.EmailVerified {
-		respondError(w, http.StatusForbidden, "Email verification required", nil)
-		return
-	}
-	if stateValues.Get("continue") != "" {
-		code := globalCodeStore.set(user.Email)
-		http.Redirect(w, r, fmt.Sprintf("%s?code=%s", stateValues.Get("continue"), code), http.StatusFound)
-		return
-	}
-	session := newLoginSession(r, user.ID, "console", time.Now().UTC().Add(h.AuthService.TokenDuration()))
-	token, err := h.AuthService.GenerateSessionToken(user.ID, user.Email, session.ID)
-	if err != nil || h.DB.CreateSession(r.Context(), session, "") != nil {
-		sessionFailure(w)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	fmt.Fprintf(w, `<html><body><script>localStorage.setItem('shorebird_token', %q); location.href='/';</script></body></html>`, token)
+<script>document.getElementById('f').addEventListener('submit',async e=>{e.preventDefault();const res=await fetch('/auth/password-reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:document.getElementById('token').value,password:document.getElementById('password').value})});const data=await res.json().catch(()=>({message:'Password updated'}));document.getElementById('msg').textContent=res.ok?'Password updated. You can sign in now.':(data.message||'Failed to update password');});</script></body></html>`, html.EscapeString(token))
 }
 
 func (h *AuthHandler) sendVerificationEmail(r *http.Request, userID int, userEmail string) error {
@@ -435,8 +402,8 @@ func (h *AuthHandler) sendVerificationEmail(r *http.Request, userID int, userEma
 	if err := h.DB.CreateAccountToken(r.Context(), userID, hashToken(token), "email_verification", time.Now().Add(24*time.Hour)); err != nil {
 		return err
 	}
-	verifyURL := fmt.Sprintf("%s/auth/verify-email?token=%s", h.publicBaseURL(r), url.QueryEscape(token))
-	return h.Mailer.Send(userEmail, "Verify your Shorebird account", "Use this link to verify your account:\n\n"+verifyURL+"\n\nThis link expires in 24 hours.")
+	verifyURL := fmt.Sprintf("%s/dashboard#verify=%s", h.publicBaseURL(r), url.QueryEscape(token))
+	return h.Mailer.SendContext(r.Context(), userEmail, "Verify your Shorebird account", "Use this link to verify your account:\n\n"+verifyURL+"\n\nThis link expires in 24 hours.")
 }
 
 func (h *AuthHandler) boolSetting(r *http.Request, key string, defaultValue bool) bool {
@@ -476,8 +443,7 @@ func hashToken(token string) string {
 	return auth.TokenHash(token)
 }
 
-func (h *AuthHandler) exchangeCasdoorProfile(r *http.Request, code string) (*casdoorProfile, error) {
-	settings, _ := h.DB.ListSettings(r.Context())
+func (h *AuthHandler) exchangeCasdoorProfile(r *http.Request, code string, settings map[string]string) (*casdoorProfile, error) {
 	endpoint := strings.TrimRight(settings["casdoor_endpoint"], "/")
 	form := url.Values{}
 	form.Set("grant_type", "authorization_code")
@@ -485,32 +451,43 @@ func (h *AuthHandler) exchangeCasdoorProfile(r *http.Request, code string) (*cas
 	form.Set("client_secret", settings["casdoor_client_secret"])
 	form.Set("code", code)
 	form.Set("redirect_uri", h.publicBaseURL(r)+"/auth/sso/callback")
-	resp, err := http.PostForm(endpoint+"/api/login/oauth/access_token", form)
+	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	post, err := http.NewRequestWithContext(r.Context(), http.MethodPost, endpoint+"/api/login/oauth/access_token", strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, err
+	}
+	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := client.Do(post)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("token exchange failed: %s", strings.TrimSpace(string(body)))
+		return nil, fmt.Errorf("token exchange failed")
 	}
 	var tokenResp map[string]interface{}
-	if err := json.NewDecoder(resp.Body).Decode(&tokenResp); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tokenResp); err != nil {
 		return nil, err
 	}
 	accessToken, _ := tokenResp["access_token"].(string)
 	if accessToken == "" {
 		return nil, fmt.Errorf("SSO token response missing access_token")
 	}
-	req, _ := http.NewRequestWithContext(r.Context(), http.MethodGet, endpoint+"/api/get-account", nil)
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, endpoint+"/api/get-account", nil)
+	if err != nil {
+		return nil, err
+	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
-	acctResp, err := http.DefaultClient.Do(req)
+	acctResp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer acctResp.Body.Close()
+	if acctResp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("account lookup failed")
+	}
 	var account map[string]interface{}
-	if err := json.NewDecoder(acctResp.Body).Decode(&account); err != nil {
+	if err := json.NewDecoder(io.LimitReader(acctResp.Body, 1<<20)).Decode(&account); err != nil {
 		return nil, err
 	}
 	data, _ := account["data"].(map[string]interface{})
@@ -518,7 +495,22 @@ func (h *AuthHandler) exchangeCasdoorProfile(r *http.Request, code string) (*cas
 		data = account
 	}
 	profile := &casdoorProfile{}
-	profile.Email, _ = data["email"].(string)
+	address, _ := data["email"].(string)
+	if _, ok := email.NormalizeAddress(address); ok {
+		profile.Email = strings.TrimSpace(address)
+	}
+	profile.Subject, _ = data["sub"].(string)
+	if profile.Subject == "" {
+		profile.Subject, _ = data["id"].(string)
+	}
+	if strings.TrimSpace(profile.Subject) == "" {
+		return nil, fmt.Errorf("SSO profile missing subject")
+	}
+	proof, ok := data["email_verified"]
+	if !ok {
+		proof = data["emailVerified"]
+	}
+	profile.EmailVerified, _ = proof.(bool)
 	profile.Name, _ = data["displayName"].(string)
 	if profile.Name == "" {
 		profile.Name, _ = data["name"].(string)

@@ -22,6 +22,8 @@ no Postgres, no MinIO needed.
 
 ### 1. Build and run
 
+Before the first start, [set the bootstrap administrator's email and password](docs/ACCOUNT_SECURITY.md#sign-in-as-the-first-administrator).
+
 ```bash
 make run
 ```
@@ -31,7 +33,9 @@ and file storage are auto-created under the `data/` directory.
 
 ### 2. Open the Web Dashboard
 
-Navigate to **http://localhost:8080** -> Register -> Start managing apps.
+Open **http://localhost:8080/dashboard** and sign in with the bootstrap
+account. Follow the [account security guide](docs/ACCOUNT_SECURITY.md) to
+change the initial password, test SMTP and invite users.
 
 ### Native Linux install (systemd, self-updating)
 
@@ -66,7 +70,8 @@ make run
 
 ### Configuration
 
-All settings via environment variables. See `.env.example` for the full list.
+See `.env.example` for environment settings. Administrators can also configure
+SMTP and registration in the dashboard.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -80,8 +85,11 @@ All settings via environment variables. See `.env.example` for the full list.
 | `GITHUB_ACTIONS_OIDC_ENABLED` | `false` | Allow GitHub Actions jobs matching service account trust rules to exchange ID tokens. |
 | `SHOREBIRD_ARTIFACTS_DIR` | *(empty)* | Optional extracted public artifact mirror root containing `shorebird/` |
 | `ARTIFACT_PROXY_UPSTREAM` | *(empty)* | Optional HTTP(S) artifact_proxy origin, e.g. `http://127.0.0.1:8082` |
-| `SMTP_HOST` | *(empty)* | SMTP host for verification/reset emails; empty logs links |
+| `SMTP_HOST` | *(empty)* | Mail relay when no dashboard settings are saved |
 | `SMTP_PORT` | `587` | SMTP port |
+| `SMTP_MASTER_KEY` | *(empty)* | Independent base64-encoded 32-byte key for saved SMTP settings |
+| `SMTP_TLS_MODE` | Port dependent | `tls` on port 465, otherwise `starttls` |
+| `SMTP_CA_FILE` | *(empty)* | Trusted PEM certificates for SMTP |
 | `SMTP_FROM` | `shorebird@localhost` | From address for account emails |
 | `SHOREBIRD_ASSET_FLUTTER_REVISIONS` | *(empty)* | Comma-separated Flutter revisions approved for [protocol 1 asset patches](docs/UPSTREAM_COMPATIBILITY.md#asset-patches) |
 | `PATCH_DELIVERY_ENCRYPTION` | `off` | Set to `per_device_aes_gcm` to require encrypted-delivery capability and client identity |
@@ -266,26 +274,12 @@ managed response signature includes all encryption metadata, preventing altered
 key identifiers, associated data, and ciphertext hashes from being accepted.
 Original patch objects remain private as described above.
 
-### Account Security and SSO
+### Account security and SSO
 
-New password registrations must verify email before web, CLI, or API access is allowed. Configure SMTP in `.env`; without SMTP, verification and reset links are printed to the server log for development.
-
-On startup, the server ensures a bootstrap admin exists:
-
-- Email: `admin@example.com`
-- Password: `admin123`
-
-Override with `DEFAULT_ADMIN_EMAIL`, `DEFAULT_ADMIN_PASSWORD`, and `DEFAULT_ADMIN_NAME`. The bootstrap admin is forced to set a new password on first login.
-
-Admins can manage these settings in the dashboard:
-
-- Casdoor SSO endpoint, app ID, app secret, and organization.
-- Password registration enabled/disabled.
-- SSO registration enabled/disabled.
-- SSO-only registration.
-- User email verification and global admin grants.
-
-The first registered account becomes a global admin. Existing SQLite users are marked verified during migration to avoid locking out current installs.
+Public password and SSO registration default to off, including on upgrade.
+See [account security](docs/ACCOUNT_SECURITY.md) for SMTP, invitations,
+email verification, passkeys, email codes and recovery. Complete any
+second-factor prompt in the browser when signing in from the CLI.
 
 ### 6. Configure Shorebird CLI
 
@@ -330,7 +324,9 @@ is also available on the running server at `/api/v1/openapi.yaml`.
 | POST | `/auth/revoke` | Sign out with a refresh token |
 | GET | `/auth/public-settings` | Registration/SSO capabilities for login UI |
 | POST | `/auth/verify-email/request` | Send verification email |
-| GET | `/auth/verify-email` | Verify email by token |
+| GET | `/auth/verify-email` | Verify email by legacy link |
+| POST | `/auth/email/confirm` | Confirm email from the dashboard |
+| POST | `/auth/invitations/accept` | Accept a user invitation |
 | POST | `/auth/password-reset/request` | Send password reset email |
 | GET | `/auth/password-reset` | Password reset form |
 | POST | `/auth/password-reset` | Complete password reset |
@@ -381,7 +377,13 @@ is also available on the running server at `/api/v1/openapi.yaml`.
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/v1/admin/users` | List users |
-| POST | `/api/v1/admin/users/{userId}/verify-email` | Force verify a user email |
+| POST | `/api/v1/admin/invitations` | Email an invitation or [create a private link](docs/ACCOUNT_SECURITY.md#when-mail-cannot-reach-a-user) |
+| POST | `/api/v1/admin/users/{userId}/verify-email` | Approve verification after an independent identity check |
+| POST | `/api/v1/admin/users/{userId}/resend-verification` | Resend a verification link |
+| POST | `/api/v1/admin/users/{userId}/mfa/reset` | [Reset two-step verification](docs/ACCOUNT_SECURITY.md#recover-an-account-after-losing-every-second-factor) and revoke sessions |
+| GET | `/api/v1/admin/smtp` | Read SMTP settings without the password |
+| PUT | `/api/v1/admin/smtp` | Save encrypted SMTP settings |
+| POST | `/api/v1/admin/smtp/test` | Send a test email |
 | POST | `/api/v1/admin/users/{userId}/admin` | Grant or revoke global admin |
 | GET | `/api/v1/admin/settings` | Get registration and SSO settings |
 | PUT | `/api/v1/admin/settings` | Update registration and SSO settings |
