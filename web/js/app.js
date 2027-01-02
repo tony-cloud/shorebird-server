@@ -225,6 +225,11 @@ async function register(name, email, password) {
 }
 
 // ---- Dashboard ----
+const emptyApps = `<div class="empty-state">
+    <svg class="icon empty-icon" aria-hidden="true"><use href="#icon-apps"/></svg>
+    <p>No apps yet. Create your first app to get started.</p>
+</div>`;
+
 async function loadDashboard() {
     try {
         const appsResp = await api.get('/apps');
@@ -252,7 +257,7 @@ async function loadDashboard() {
         // Recent apps table
         const tableDiv = document.getElementById('recentAppsTable');
         if (state.apps.length === 0) {
-            tableDiv.innerHTML = '<div class="empty-state"><div class="empty-icon">Apps</div><p>No apps yet. Create your first app to get started.</p></div>';
+            tableDiv.innerHTML = emptyApps;
         } else {
             const recent = state.apps.slice(0, 5);
             tableDiv.innerHTML = renderTable(
@@ -277,7 +282,7 @@ async function loadApps() {
         const tableDiv = document.getElementById('appsTable');
 
         if (state.apps.length === 0) {
-            tableDiv.innerHTML = '<div class="empty-state"><div class="empty-icon">Apps</div><p>No apps yet. Create your first app.</p></div>';
+            tableDiv.innerHTML = emptyApps;
             return;
         }
 
@@ -384,14 +389,14 @@ async function loadUsers() {
             return;
         }
         tableDiv.innerHTML = renderTable(
-            ['ID', 'Email', 'Name', 'Role', 'Verified', 'Admin', 'Actions'],
+            ['ID', 'Email', 'Name', 'Organization roles', 'Verified', 'Server admin', 'Actions'],
             state.users.map(u => [
                 u.id,
                 escapeHtml(u.email),
                 escapeHtml(u.name || '-'),
                 u.role ? `<span class="badge badge-info">${escapeHtml(u.role)}</span>` : '<span class="badge">member</span>',
                 u.email_verified ? '<span class="badge badge-success">verified</span>' : '<span class="badge badge-warning">pending</span>',
-                u.is_admin ? '<span class="badge badge-success">admin</span>' : '<span class="badge">user</span>',
+                u.is_admin ? '<span class="badge badge-success">Yes</span>' : '<span class="badge">No</span>',
                 `${u.email_verified ? '' : `<button class="btn btn-ghost resend-verification">Resend verification</button>
                  <button class="btn btn-ghost mark-verified">Mark verified</button>`}
                  <button class="btn btn-ghost reset-2fa">Reset 2FA</button>
@@ -483,13 +488,13 @@ async function loadOrganizationMembers(orgId) {
         const resp = await api.get(`/organizations/${orgId}/users`);
         const users = resp.users || [];
         document.getElementById('organizationMembersTable').innerHTML = renderTable(
-            ['Email', 'Name', 'Role', 'Verified', 'Admin'],
+            ['Email', 'Name', 'Organization role', 'Verified', 'Server admin'],
             users.map(u => [
                 escapeHtml(u.email),
                 escapeHtml(u.name || '-'),
                 `<span class="badge badge-info">${escapeHtml(u.role)}</span>`,
                 u.email_verified ? '<span class="badge badge-success">verified</span>' : '<span class="badge badge-warning">pending</span>',
-                u.is_admin ? '<span class="badge badge-success">admin</span>' : '<span class="badge">user</span>',
+                u.is_admin ? '<span class="badge badge-success">Yes</span>' : '<span class="badge">No</span>',
             ])
         );
     } catch {
@@ -788,7 +793,7 @@ async function loadApps() {
         state.apps = resp.apps || [];
         const tableDiv = document.getElementById('appsTable');
         if (state.apps.length === 0) {
-            tableDiv.innerHTML = '<div class="empty-state"><p>No apps yet. Create your first app.</p></div>';
+            tableDiv.innerHTML = emptyApps;
             return;
         }
         tableDiv.innerHTML = renderTable(

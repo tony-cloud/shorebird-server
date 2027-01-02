@@ -15,9 +15,43 @@
         let initialAuthFragment = takeAuthFragment();
     </script>
     <link rel="stylesheet" href="/web/css/style.css?v=account-security-1">
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230891b2'/><text x='50%25' y='55%25' text-anchor='middle' dy='.1em' font-size='20' fill='white'>🐦</text></svg>">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230891b2'/><path fill='white' d='M3 17l7-1C8 13 6 9 5 5c5 1 10 4 13 8l3-2q3-2 5 1l4 1-4 1c-3 6-9 9-16 7l-7 4 3-5z'/></svg>">
 </head>
 <body>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute">
+    <symbol id="icon-bird" viewBox="0 0 32 32">
+        <path fill="currentColor" d="M3 17l7-1C8 13 6 9 5 5c5 1 10 4 13 8l3-2q3-2 5 1l4 1-4 1c-3 6-9 9-16 7l-7 4 3-5z"/>
+    </symbol>
+    <symbol id="icon-dashboard" viewBox="0 0 20 20">
+        <rect x="2" y="3" width="16" height="14" rx="3"/>
+        <path d="M6 13v-2m4 2V7m4 6V9"/>
+    </symbol>
+    <symbol id="icon-apps" viewBox="0 0 20 20">
+        <rect x="2" y="2" width="6" height="6" rx="2"/>
+        <rect x="12" y="2" width="6" height="6" rx="2"/>
+        <rect x="2" y="12" width="6" height="6" rx="2"/>
+        <rect x="12" y="12" width="6" height="6" rx="2"/>
+    </symbol>
+    <symbol id="icon-users" viewBox="0 0 20 20">
+        <circle cx="7" cy="6" r="3"/>
+        <path d="M2 17v-1a5 4 0 0 1 10 0v1m1-14a3 3 0 0 1 0 6m2 3q3 1 3 5"/>
+    </symbol>
+    <symbol id="icon-organizations" viewBox="0 0 20 20">
+        <path d="M3 17V4q0-2 2-2h5q2 0 2 2v13m0-10h3q2 0 2 2v8M2 17h16M7 6h1m-1 4h1m-1 7v-3"/>
+    </symbol>
+    <symbol id="icon-account" viewBox="0 0 20 20">
+        <circle cx="10" cy="6" r="3.5"/>
+        <path d="M4 17a6 5 0 0 1 12 0"/>
+    </symbol>
+    <symbol id="icon-settings" viewBox="0 0 20 20">
+        <path d="M2 6h3m5 0h8M2 14h8m5 0h3"/>
+        <circle cx="7.5" cy="6" r="2.5"/>
+        <circle cx="12.5" cy="14" r="2.5"/>
+    </symbol>
+    <symbol id="icon-patches" viewBox="0 0 20 20">
+        <path d="m2 6 8-4 8 4-8 4zM2 10l8 4 8-4M2 14l8 4 8-4"/>
+    </symbol>
+</svg>
 <div class="toast-container" id="toastContainer" role="status"></div>
 
 <!-- ============================================================
@@ -25,7 +59,7 @@
      ============================================================ -->
 <div id="loginPage" class="login-container">
     <div class="login-card">
-        <div class="logo-icon">🐦</div>
+        <div class="logo-icon"><svg aria-hidden="true"><use href="#icon-bird"/></svg></div>
         <h1>Shorebird</h1>
         <p class="subtitle">Self-Hosted Dashboard</p>
         <div id="loginError" class="login-error" role="alert"></div>
@@ -84,27 +118,27 @@
     <!-- Sidebar -->
     <aside class="sidebar">
         <div class="sidebar-header">
-            <div class="logo">🐦</div>
+            <div class="logo"><svg aria-hidden="true"><use href="#icon-bird"/></svg></div>
             <h2>Shorebird</h2>
         </div>
         <nav class="sidebar-nav" id="sidebarNav">
             <a href="#dashboard" class="active" data-page="dashboard">
-                <span class="nav-icon">📊</span> Dashboard
+                <svg class="icon" aria-hidden="true"><use href="#icon-dashboard"/></svg> Dashboard
             </a>
             <a href="#apps" data-page="apps">
-                <span class="nav-icon">📱</span> Apps
+                <svg class="icon" aria-hidden="true"><use href="#icon-apps"/></svg> Apps
             </a>
             <a href="#users" data-page="users" hidden>
-                <span class="nav-icon">👥</span> Users
+                <svg class="icon" aria-hidden="true"><use href="#icon-users"/></svg> Users
             </a>
             <a href="#organizations" data-page="organizations">
-                <span class="nav-icon">🏢</span> Organizations
+                <svg class="icon" aria-hidden="true"><use href="#icon-organizations"/></svg> Organizations
             </a>
             <a href="/account" data-page="account">
-                <span class="nav-icon">👤</span> Account
+                <svg class="icon" aria-hidden="true"><use href="#icon-account"/></svg> Account
             </a>
             <a href="#settings" data-page="settings">
-                <span class="nav-icon">⚙️</span> Settings
+                <svg class="icon" aria-hidden="true"><use href="#icon-settings"/></svg> Settings
             </a>
         </nav>
         <div class="sidebar-footer" id="sidebarFooter">
@@ -129,10 +163,26 @@
              ================================================ -->
         <section id="page-dashboard" class="page-section active">
             <div class="stats-grid" id="statsGrid">
-                <div class="stat-card primary"><div class="stat-value" id="statApps">—</div><div class="stat-label">Apps</div></div>
-                <div class="stat-card success"><div class="stat-value" id="statPatches">—</div><div class="stat-label">Patches</div></div>
-                <div class="stat-card warning"><div class="stat-value" id="statUsers">—</div><div class="stat-label">Users</div></div>
-                <div class="stat-card"><div class="stat-value" id="statOrganizations">—</div><div class="stat-label">Organizations</div></div>
+                <div class="stat-card primary">
+                    <svg class="icon" aria-hidden="true"><use href="#icon-apps"/></svg>
+                    <div class="stat-value" id="statApps">—</div>
+                    <div class="stat-label">Apps</div>
+                </div>
+                <div class="stat-card success">
+                    <svg class="icon" aria-hidden="true"><use href="#icon-patches"/></svg>
+                    <div class="stat-value" id="statPatches">—</div>
+                    <div class="stat-label">Patches</div>
+                </div>
+                <div class="stat-card warning">
+                    <svg class="icon" aria-hidden="true"><use href="#icon-users"/></svg>
+                    <div class="stat-value" id="statUsers">—</div>
+                    <div class="stat-label">Users</div>
+                </div>
+                <div class="stat-card">
+                    <svg class="icon" aria-hidden="true"><use href="#icon-organizations"/></svg>
+                    <div class="stat-value" id="statOrganizations">—</div>
+                    <div class="stat-label">Organizations</div>
+                </div>
             </div>
             <div class="card">
                 <div class="card-header"><h3>Recent Apps</h3></div>
