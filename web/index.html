@@ -4,10 +4,21 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Shorebird Self-Hosted</title>
-    <link rel="stylesheet" href="/web/css/style.css">
+    <script>
+        // Keep single-use tokens out of history and clear them before loading assets.
+        function takeAuthFragment() {
+            if (!/^#(invite|verify|mfa)=/.test(location.hash)) return null;
+            const params = new URLSearchParams(location.hash.slice(1));
+            history.replaceState(null, '', location.pathname + location.search);
+            return params;
+        }
+        let initialAuthFragment = takeAuthFragment();
+    </script>
+    <link rel="stylesheet" href="/web/css/style.css?v=account-security-1">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230891b2'/><text x='50%25' y='55%25' text-anchor='middle' dy='.1em' font-size='20' fill='white'>🐦</text></svg>">
 </head>
 <body>
+<div class="toast-container" id="toastContainer" role="status"></div>
 
 <!-- ============================================================
      LOGIN PAGE
@@ -17,15 +28,16 @@
         <div class="logo-icon">🐦</div>
         <h1>Shorebird</h1>
         <p class="subtitle">Self-Hosted Dashboard</p>
-        <div id="loginError" class="login-error"></div>
+        <div id="loginError" class="login-error" role="alert"></div>
+        <p id="loginNotice" class="notice" role="status"></p>
         <form id="loginForm">
             <div class="form-group">
                 <label for="loginEmail">Email</label>
-                <input type="email" id="loginEmail" placeholder="admin@example.com" required autofocus>
+                <input type="email" id="loginEmail" autocomplete="username" placeholder="admin@example.com" required autofocus>
             </div>
             <div class="form-group">
                 <label for="loginPassword">Password</label>
-                <input type="password" id="loginPassword" placeholder="Enter password" required>
+                <input type="password" id="loginPassword" autocomplete="current-password" placeholder="Enter password" required>
             </div>
             <button type="submit" class="btn btn-primary" style="width:100%;justify-content:center;padding:12px;">
                 Sign In
@@ -34,7 +46,7 @@
         <a href="/auth/sso/login?mode=web" id="ssoLoginBtn" class="btn btn-outline" style="display:none;width:100%;justify-content:center;margin-top:12px;">Sign in with Casdoor</a>
         <p style="text-align:center;margin-top:16px;font-size:13px;color:var(--text-muted);">
             <a href="#" id="showPasswordReset" style="color:var(--primary);">Reset password</a>
-            <span id="registerPrompt"> · No account? <a href="#" id="showRegister" style="color:var(--primary);">Register</a></span>
+            <span id="registerPrompt" hidden> · No account? <a href="#" id="showRegister" style="color:var(--primary);">Register</a></span>
         </p>
     </div>
 </div>
@@ -54,11 +66,11 @@
             </div>
             <div class="form-group">
                 <label for="regPassword">Password</label>
-                <input type="password" id="regPassword" placeholder="Min 6 characters" required minlength="6">
+                <input type="password" id="regPassword" autocomplete="new-password" placeholder="Min 6 characters" required minlength="6">
             </div>
             <div class="modal-actions">
                 <button type="button" class="btn btn-outline" onclick="closeRegister()">Cancel</button>
-                <button type="submit" class="btn btn-primary">Register & Sign In</button>
+                <button type="submit" class="btn btn-primary">Create Account</button>
             </div>
         </form>
     </div>
@@ -82,7 +94,7 @@
             <a href="#apps" data-page="apps">
                 <span class="nav-icon">📱</span> Apps
             </a>
-            <a href="#users" data-page="users">
+            <a href="#users" data-page="users" hidden>
                 <span class="nav-icon">👥</span> Users
             </a>
             <a href="#organizations" data-page="organizations">
@@ -111,8 +123,6 @@
             </div>
         </div>
 
-        <!-- Toast container -->
-        <div class="toast-container" id="toastContainer"></div>
 
         <!-- ================================================
              DASHBOARD PAGE
@@ -150,9 +160,9 @@
             <div class="card">
                 <div class="card-header">
                     <h3>All Users</h3>
-                    <button class="btn btn-primary" onclick="openCreateUserModal()">+ New User</button>
+                    <button class="btn btn-primary" id="inviteUserBtn" hidden>Invite user</button>
                 </div>
-                <div class="card-body" id="usersTable"></div>
+                <div class="card-body credential-table" id="usersTable"></div>
             </div>
         </section>
 
@@ -175,6 +185,38 @@
         </section>
 
         <section id="page-account" class="page-section">
+            <div class="card" id="securityCard">
+                <div class="card-header">
+                    <h3>Two-step verification</h3>
+                    <span id="securityState" class="badge"></span>
+                </div>
+                <p id="securityStatus" class="card-message" role="status"></p>
+                <div id="securityOptions" hidden>
+                    <div class="option-row">
+                        <div>
+                            <h4>Passkeys</h4>
+                            <p id="passkeyHint"></p>
+                        </div>
+                        <button class="btn btn-outline" id="addPasskeyBtn">Add passkey</button>
+                    </div>
+                    <div id="passkeyList"></div>
+                    <div class="option-row">
+                        <div>
+                            <h4>Email codes</h4>
+                            <p id="emailHint"></p>
+                        </div>
+                        <button class="btn btn-outline" id="enableEmailBtn">Enable email codes</button>
+                        <button class="btn btn-outline" id="disableEmailBtn">Disable email codes</button>
+                    </div>
+                    <div class="option-row" id="recoveryRow">
+                        <div>
+                            <h4>Recovery codes</h4>
+                            <p id="recoveryHint"></p>
+                        </div>
+                        <button class="btn btn-outline" id="regenerateCodesBtn">Generate new codes</button>
+                    </div>
+                </div>
+            </div>
             <div class="card">
                 <div class="card-header">
                     <h3>Active Sessions</h3>
@@ -265,18 +307,78 @@
                     <div class="info-grid" id="serverInfo"></div>
                 </div>
             </div>
-            <div class="card" style="margin-top:20px;">
-                <div class="card-header"><h3>Admin Settings</h3></div>
-                <div class="card-body" style="padding:24px;">
-                    <form id="adminSettingsForm" style="max-width:720px;">
-                        <div class="form-group"><label><input type="checkbox" id="settingRegistrationEnabled" style="width:auto;"> Enable password registration</label></div>
-                        <div class="form-group"><label><input type="checkbox" id="settingSsoRegistrationEnabled" style="width:auto;"> Enable SSO registration</label></div>
-                        <div class="form-group"><label><input type="checkbox" id="settingSsoOnlyRegistration" style="width:auto;"> SSO-only registration</label></div>
-                        <div class="form-group"><label for="casdoorEndpoint">Casdoor endpoint</label><input type="url" id="casdoorEndpoint" placeholder="https://casdoor.example.com"></div>
-                        <div class="form-group"><label for="casdoorClientId">Casdoor app ID</label><input type="text" id="casdoorClientId"></div>
-                        <div class="form-group"><label for="casdoorClientSecret">Casdoor app secret</label><input type="password" id="casdoorClientSecret" placeholder="Leave blank to keep current secret"></div>
-                        <div class="form-group"><label for="casdoorOrganization">Casdoor organization</label><input type="text" id="casdoorOrganization" placeholder="built-in"></div>
-                        <button type="submit" class="btn btn-primary">Save Settings</button>
+            <div class="card" id="smtpCard" hidden>
+                <div class="card-header">
+                    <h3>Outgoing email (SMTP)</h3>
+                    <span class="badge" id="smtpState"></span>
+                </div>
+                <div class="settings-body">
+                    <p class="description" id="smtpHint">Use this server for invitations, verification codes and password resets.</p>
+                    <form id="smtpForm" autocomplete="off">
+                        <fieldset id="smtpFields" disabled>
+                            <div class="field-grid">
+                                <div class="form-group">
+                                    <label for="smtpHost">SMTP host</label>
+                                    <input id="smtpHost" type="text" placeholder="smtp.example.com" required>
+                                </div>
+                                <div class="field-pair">
+                                    <div class="form-group">
+                                        <label for="smtpPort">Port</label>
+                                        <input id="smtpPort" type="number" min="1" max="65535" required value="587">
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="smtpTlsMode">Encryption</label>
+                                        <select id="smtpTlsMode">
+                                            <option value="starttls">STARTTLS</option>
+                                            <option value="tls">Implicit TLS</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="form-group">
+                                    <label for="smtpUsername">Username</label>
+                                    <input id="smtpUsername" type="text" autocomplete="off">
+                                </div>
+                                <div class="form-group">
+                                    <label for="smtpPassword">SMTP password</label>
+                                    <input id="smtpPassword" type="password" autocomplete="new-password" aria-describedby="smtpPasswordHint">
+                                </div>
+                            </div>
+                            <p class="form-hint" id="smtpPasswordHint"></p>
+                            <div class="form-group">
+                                <label for="smtpFrom">Sender address</label>
+                                <input id="smtpFrom" type="email" placeholder="shorebird@example.com" required>
+                            </div>
+                            <button class="btn btn-primary" type="submit">Save SMTP settings</button>
+                        </fieldset>
+                    </form>
+                    <form id="smtpTestForm">
+                        <div class="form-group">
+                            <label for="smtpTestTo">Test recipient</label>
+                            <input id="smtpTestTo" type="email" required>
+                        </div>
+                        <button class="btn btn-outline" type="submit" disabled>Send test email</button>
+                    </form>
+                    <p class="form-hint" id="smtpTestHint">The test uses your saved settings.</p>
+                    <p id="smtpStatus" class="notice" role="status"></p>
+                </div>
+            </div>
+            <div class="card" id="adminSettingsCard" hidden>
+                <div class="card-header"><h3>Registration and single sign-on</h3></div>
+                <div class="settings-body">
+                    <p class="description">Leave both registration options off to limit new accounts to invitations. Users must verify their email before signing in.</p>
+                    <form id="adminSettingsForm">
+                        <fieldset id="registrationFields" disabled>
+                            <label class="setting-choice"><input type="checkbox" id="settingRegistrationEnabled"> Allow public password registration</label>
+                            <label class="setting-choice"><input type="checkbox" id="settingSsoRegistrationEnabled"> Allow public SSO registration</label>
+                            <label class="setting-choice"><input type="checkbox" id="settingSsoOnlyRegistration"> Restrict public registration to SSO</label>
+                            <div class="field-grid">
+                                <div class="form-group"><label for="casdoorEndpoint">Casdoor endpoint</label><input type="url" id="casdoorEndpoint" placeholder="https://casdoor.example.com"></div>
+                                <div class="form-group"><label for="casdoorOrganization">Casdoor organization</label><input type="text" id="casdoorOrganization" placeholder="built-in"></div>
+                                <div class="form-group"><label for="casdoorClientId">Casdoor app ID</label><input type="text" id="casdoorClientId"></div>
+                                <div class="form-group"><label for="casdoorClientSecret">Casdoor app secret</label><input type="password" id="casdoorClientSecret" autocomplete="new-password" placeholder="Leave blank to keep the current secret"></div>
+                            </div>
+                            <button type="submit" class="btn btn-primary">Save settings</button>
+                        </fieldset>
                     </form>
                 </div>
             </div>
@@ -315,42 +417,156 @@
     </div>
 </div>
 
-<!-- Create User Modal -->
-<div id="createUserOverlay" class="modal-overlay">
-    <div class="modal">
-        <h3>Create New User</h3>
-        <form id="createUserForm">
-            <div class="form-group">
-                <label for="newUserName">Name</label>
-                <input type="text" id="newUserName" placeholder="Full name" required>
-            </div>
-            <div class="form-group">
-                <label for="newUserEmail">Email</label>
-                <input type="email" id="newUserEmail" placeholder="user@example.com" required>
-            </div>
-            <div class="form-group">
-                <label for="newUserPassword">Password</label>
-                <input type="password" id="newUserPassword" placeholder="Min 6 characters" required minlength="6">
-            </div>
-            <div class="modal-actions">
-                <button type="button" class="btn btn-outline" onclick="closeModal('createUserOverlay')">Cancel</button>
-                <button type="submit" class="btn btn-primary">Create User</button>
-            </div>
-        </form>
-    </div>
-</div>
-
-<!-- Confirm Delete Modal -->
-<div id="confirmModal" class="modal-overlay">
-    <div class="modal">
-        <h3 id="confirmTitle">Confirm</h3>
-        <p id="confirmMessage" style="font-size:14px;color:var(--text-secondary);"></p>
-        <div class="modal-actions">
-            <button class="btn btn-outline" onclick="closeModal('confirmModal')">Cancel</button>
-            <button class="btn btn-danger" id="confirmBtn" onclick="executeConfirm()">Delete</button>
+<dialog class="modal" id="inviteDialog" aria-labelledby="inviteTitle">
+    <h3 id="inviteTitle">Invite user</h3>
+    <p class="description">We’ll email a private link. The recipient chooses their name and password to finish creating the account.</p>
+    <form id="inviteForm">
+        <div class="form-group">
+            <label for="inviteEmail">Email address</label>
+            <input id="inviteEmail" type="email" placeholder="name@example.com" autocomplete="off" autofocus required>
         </div>
+        <p class="key-error" role="alert"></p>
+        <div class="modal-actions">
+            <button type="button" class="btn btn-outline" data-cancel>Cancel</button>
+            <button type="submit" class="btn btn-primary">Send invitation</button>
+        </div>
+        <div class="private-option">
+            <p class="form-hint">Can’t deliver email? Verify the person’s identity independently, then share a link through a trusted channel.</p>
+            <button type="button" class="btn btn-outline" id="privateInviteBtn">Create private link</button>
+        </div>
+    </form>
+</dialog>
+
+<dialog class="modal" id="confirmPrivateDialog" aria-labelledby="confirmPrivateTitle">
+    <h3 id="confirmPrivateTitle">Confirm recipient identity</h3>
+    <form id="confirmPrivateForm">
+        <p class="description">Only continue if you independently verified the identity of <strong id="privateEmail"></strong>.</p>
+        <p>Anyone with the link can create a verified account and choose its password. The link expires in one hour.</p>
+        <p class="key-error" role="alert"></p>
+        <div class="modal-actions">
+            <button type="button" class="btn btn-outline" data-cancel autofocus>Cancel</button>
+            <button type="submit" class="btn btn-primary" id="confirmPrivateInviteBtn">Create link</button>
+        </div>
+    </form>
+</dialog>
+
+<dialog class="modal" id="privateInviteDialog" aria-labelledby="privateInviteTitle">
+    <h3 id="privateInviteTitle">Your private invitation link</h3>
+    <p class="description">Copy this link now and send it only to the verified recipient. It expires in one hour. You can’t view it again after closing this window.</p>
+    <textarea id="privateInviteUrl" aria-label="Private invitation link" rows="4" readonly spellcheck="false"></textarea>
+    <p id="copyInviteStatus" role="status"></p>
+    <div class="modal-actions">
+        <button type="button" class="btn btn-outline" id="closePrivateInviteBtn">Close</button>
+        <button type="button" class="btn btn-primary" id="copyPrivateInviteBtn">Copy link</button>
     </div>
-</div>
+</dialog>
+
+<dialog class="modal" id="acceptInviteDialog" aria-labelledby="acceptInviteTitle">
+    <h3 id="acceptInviteTitle">Accept your invitation</h3>
+    <p class="description">Choose a name and password for Shorebird. This invitation verifies your email address.</p>
+    <form id="acceptInviteForm">
+        <div class="form-group">
+            <label for="inviteName">Your name</label>
+            <input id="inviteName" type="text" autocomplete="name" autofocus required>
+        </div>
+        <div class="form-group">
+            <label for="invitePassword">New password</label>
+            <input id="invitePassword" type="password" autocomplete="new-password" minlength="6" required>
+            <p class="form-hint">Use at least 6 characters.</p>
+        </div>
+        <p class="key-error" role="alert"></p>
+        <div class="modal-actions">
+            <button type="button" class="btn btn-outline" data-cancel>Cancel</button>
+            <button type="submit" class="btn btn-primary">Accept invitation</button>
+        </div>
+    </form>
+</dialog>
+
+<dialog class="modal" id="mfaDialog" aria-labelledby="mfaTitle">
+    <h3 id="mfaTitle">Verify your sign-in</h3>
+    <form id="mfaForm">
+        <p class="description" id="mfaHint" role="status"></p>
+        <div class="method-list">
+            <button type="button" class="btn btn-outline" id="mfaPasskeyBtn" hidden>Use a passkey</button>
+            <button type="button" class="btn btn-outline" id="mfaEmailBtn" hidden>Email me a code</button>
+            <button type="button" class="btn btn-outline" id="mfaRecoveryBtn" hidden>Use a recovery code</button>
+        </div>
+        <div class="form-group" id="mfaCodeGroup" hidden>
+            <label for="mfaCode" id="mfaCodeLabel">Verification code</label>
+            <input id="mfaCode" type="text" autocomplete="one-time-code" required disabled>
+        </div>
+        <p class="key-error" role="alert"></p>
+        <div class="modal-actions">
+            <button type="button" class="btn btn-outline" data-cancel>Cancel</button>
+            <button type="submit" class="btn btn-primary" hidden>Verify</button>
+        </div>
+    </form>
+</dialog>
+
+<dialog class="modal" id="resetFactorDialog" aria-labelledby="resetFactorTitle">
+    <h3 id="resetFactorTitle">Reset 2FA</h3>
+    <form id="resetFactorForm">
+        <p class="description">This signs the user out of all sessions and removes their passkeys, email codes and recovery codes. They’ll need to set up two-step verification again.</p>
+        <div class="form-group">
+            <label for="resetFactorPassword">Your administrator password</label>
+            <input id="resetFactorPassword" type="password" autocomplete="current-password" autofocus required>
+        </div>
+        <label class="setting-choice">
+            <input type="checkbox" id="confirmResetFactor" required>
+            <span>I independently verified the identity of <strong id="resetFactorEmail"></strong>.</span>
+        </label>
+        <p class="key-error" role="alert"></p>
+        <div class="modal-actions">
+            <button type="button" class="btn btn-outline" data-cancel>Cancel</button>
+            <button type="submit" class="btn btn-danger">Reset 2FA</button>
+        </div>
+    </form>
+</dialog>
+
+<dialog class="modal" id="factorDialog" aria-labelledby="factorTitle">
+    <h3 id="factorTitle"></h3>
+    <form id="factorForm">
+        <p class="description" id="factorHint"></p>
+        <div class="form-group" id="passkeyNameGroup">
+            <label for="passkeyName">Passkey name</label>
+            <input id="passkeyName" type="text" placeholder="Personal laptop" autocomplete="off" required>
+        </div>
+        <div class="form-group" id="factorPasswordGroup">
+            <label for="factorPassword">Current password</label>
+            <input id="factorPassword" type="password" autocomplete="current-password" required>
+            <p class="form-hint">Only use SSO? Set a password with Reset password on the sign-in page first.</p>
+        </div>
+        <div class="form-group" id="factorCodeGroup">
+            <label for="factorCode">Email code</label>
+            <input id="factorCode" type="text" pattern="[0-9]{6}" inputmode="numeric" autocomplete="one-time-code" required>
+        </div>
+        <p class="key-error" role="alert"></p>
+        <div class="modal-actions">
+            <button type="button" class="btn btn-outline" data-cancel>Cancel</button>
+            <button type="submit" class="btn btn-primary" id="factorSubmit"></button>
+        </div>
+    </form>
+</dialog>
+
+<dialog class="modal" id="recoveryDialog" aria-labelledby="recoveryTitle">
+    <h3 id="recoveryTitle">Save your recovery codes</h3>
+    <p class="description">Store these codes in a password manager. Each works once if you lose access to your verification method. You can’t view them again after closing this window.</p>
+    <textarea id="recoveryCodes" aria-label="Recovery codes" readonly spellcheck="false"></textarea>
+    <p id="copyRecoveryStatus" role="status"></p>
+    <div class="modal-actions">
+        <button type="button" class="btn btn-outline" id="copyRecoveryBtn">Copy codes</button>
+        <button type="button" class="btn btn-primary" id="closeRecoveryBtn">I saved my codes</button>
+    </div>
+</dialog>
+
+<dialog class="modal" id="confirmModal" aria-labelledby="confirmTitle">
+    <h3 id="confirmTitle">Confirm</h3>
+    <p class="description" id="confirmMessage"></p>
+    <div class="modal-actions">
+        <button class="btn btn-outline" onclick="closeModal('confirmModal')" autofocus>Cancel</button>
+        <button class="btn btn-danger" id="confirmBtn" onclick="executeConfirm()">Delete</button>
+    </div>
+</dialog>
 
 <div id="passwordResetOverlay" class="modal-overlay">
     <div class="modal">
@@ -450,7 +666,8 @@
         </div>
     </div>
 </dialog>
-<script src="/web/js/app.js"></script>
-<script src="/web/js/account.js"></script>
+<script src="/web/js/app.js?v=account-security-1"></script>
+<script src="/web/js/account.js?v=account-security-1"></script>
+<script src="/web/js/security.js?v=account-security-1"></script>
 </body>
 </html>

@@ -20,15 +20,18 @@ const api = {
     base: '/api/v1',
     auth: '/auth',
 
-    headers() {
+    headers(path) {
         const h = { 'Content-Type': 'application/json' };
-        if (state.token) h['Authorization'] = `Bearer ${state.token}`;
+        // Invitation and CLI challenges can open alongside a different console session.
+        if (state.token && (!path.startsWith('/auth/') || path.startsWith('/auth/api/'))) {
+            h.Authorization = `Bearer ${state.token}`;
+        }
         return h;
     },
 
     async request(method, path, body) {
         const url = path.startsWith('/auth') ? path : `${this.base}${path}`;
-        const opts = { method, headers: this.headers() };
+        const opts = { method, headers: this.headers(path), cache: 'no-store' };
         if (body) opts.body = JSON.stringify(body);
         const res = await fetch(url, opts);
         if (res.status === 204) return null;
@@ -36,7 +39,9 @@ const api = {
             logout();
             throw new Error('Unauthorized');
         }
-        const data = await res.json();
+        const data = await res.json().catch(() => {
+            throw new Error('The server returned an unexpected response. Please try again.');
+        });
         if (!res.ok) {
             const error = new Error(data.message || 'Request failed');
             error.status = res.status;
@@ -53,6 +58,10 @@ const api = {
 
 // ---- Navigation ----
 function navigate(page, service) {
+    security.clear();
+    closeModal('confirmModal');
+    state.confirmCallback = null;
+    if (page === 'users' && !state.user?.is_admin) page = 'dashboard';
     clearCredentialView();
     document.querySelectorAll('.page-section').forEach(s => s.classList.remove('active'));
     const section = document.getElementById(`page-${page}`);
@@ -71,10 +80,20 @@ function navigate(page, service) {
     if (page === 'users') loadUsers();
     if (page === 'organizations') loadOrganizations();
     if (page === 'settings') loadSettings();
+    if (page === 'account') security.loadFactors();
     if (page === 'account' || page === 'api-keys') openCredentialView(page, service);
 }
 
 function showCurrentRoute() {
+    const fragment = takeAuthFragment();
+    if (fragment) {
+        // A new authentication link can arrive via same-page fragment navigation.
+        security.clear();
+        clearCredentialView();
+        document.getElementById('appContainer').classList.remove('active');
+        document.getElementById('loginPage').style.display = 'flex';
+        return security.openLink(fragment);
+    }
     if (!state.token || !state.user) return;
     if (state.mustChangePassword || state.user.must_change_password) {
         navigate('settings');
@@ -102,8 +121,16 @@ function showToast(message, type) {
 }
 
 // ---- Modals ----
-function openModal(id) { document.getElementById(id).classList.add('active'); }
-function closeModal(id) { document.getElementById(id).classList.remove('active'); }
+function openModal(id) {
+    const modal = document.getElementById(id);
+    if (modal instanceof HTMLDialogElement) modal.showModal();
+    else modal.classList.add('active');
+}
+function closeModal(id) {
+    const modal = document.getElementById(id);
+    if (modal instanceof HTMLDialogElement) modal.close();
+    else modal.classList.remove('active');
+}
 
 function confirmAction(title, message, callback, label = 'Delete') {
     document.getElementById('confirmTitle').textContent = title;
@@ -121,10 +148,26 @@ function executeConfirm() {
 // ---- Auth ----
 async function login(email, password) {
     const data = await api.request('POST', '/auth/token', { email, password });
+    document.getElementById('loginPassword').value = '';
+    if (data.mfa_required) return security.verifySignIn(data.challenge, data.methods);
+    await finishSignIn(data);
+}
+
+function restoreReturnPath() {
+    const path = sessionStorage.getItem('shorebird_return_path');
+    sessionStorage.removeItem('shorebird_return_path');
+    if (location.pathname === '/' && /^\/(account(\/api-keys)?|orgs\/\d+\/settings\/service-accounts\/\d+)$/.test(path)) {
+        history.replaceState(null, '', path);
+    }
+}
+
+async function finishSignIn(data) {
+    if (!data.token) throw new Error('Sign-in failed. Please sign in again.');
     state.token = data.token;
     state.mustChangePassword = data.must_change_password;
     localStorage.setItem('shorebird_token', data.token);
     await loadCurrentUser();
+    restoreReturnPath();
     showApp();
     showCurrentRoute();
 }
@@ -134,14 +177,23 @@ async function loadPublicSettings() {
         const data = await api.request('GET', '/auth/public-settings');
         document.getElementById('ssoLoginBtn').style.display = data.sso_enabled ? 'inline-flex' : 'none';
         const canRegister = data.registration_enabled && !data.sso_only_registration;
-        document.getElementById('registerPrompt').style.display = canRegister ? 'inline' : 'none';
+        document.getElementById('registerPrompt').hidden = !canRegister;
     } catch {
         document.getElementById('ssoLoginBtn').style.display = 'none';
+        document.getElementById('registerPrompt').hidden = true;
     }
 }
 
 function logout() {
+    security.clear();
+    closeModal('confirmModal');
+    state.confirmCallback = null;
     clearCredentialView();
+    document.getElementById('adminSettingsForm').reset();
+    document.getElementById('changePasswordForm').reset();
+    document.getElementById('loginNotice').textContent = '';
+    document.getElementById('usersTable').replaceChildren();
+    state.users = [];
     state.token = null;
     state.user = null;
     state.mustChangePassword = false;
@@ -158,6 +210,8 @@ async function loadCurrentUser() {
 }
 
 function showApp() {
+    document.querySelector('#sidebarNav a[data-page="users"]').hidden = !state.user?.is_admin;
+    document.getElementById('inviteUserBtn').hidden = !state.user?.is_admin;
     document.getElementById('loginPage').style.display = 'none';
     document.getElementById('appContainer').classList.add('active');
 }
@@ -165,7 +219,9 @@ function showApp() {
 async function register(name, email, password) {
     await api.request('POST', '/auth/register', { name, email, password });
     closeModal('registerOverlay');
-    showToast('Account created. Check your email to verify before signing in.', 'success');
+    document.getElementById('registerForm').reset();
+    document.getElementById('loginEmail').value = email;
+    document.getElementById('loginNotice').textContent = 'Check your email to verify your account before signing in.';
 }
 
 // ---- Dashboard ----
@@ -176,13 +232,12 @@ async function loadDashboard() {
         document.getElementById('statApps').textContent = state.apps.length;
         document.getElementById('statPatches').textContent = '-';
 
-        // Try to get users
-        try {
-            const usersResp = await api.get('/admin/users');
-            state.users = usersResp.users || [];
-            document.getElementById('statUsers').textContent = state.users.length;
-        } catch {
-            document.getElementById('statUsers').textContent = '-';
+        document.getElementById('statUsers').textContent = '-';
+        if (state.user?.is_admin) {
+            try {
+                const usersResp = await api.get('/admin/users');
+                document.getElementById('statUsers').textContent = usersResp.users?.length || 0;
+            } catch { /* Keep the placeholder if the count is unavailable. */ }
         }
 
         // Try to get organizations
@@ -203,7 +258,7 @@ async function loadDashboard() {
             tableDiv.innerHTML = renderTable(
                 ['App Name', 'App ID', 'Created'],
                 recent.map(a => [
-                    a.display_name,
+                    escapeHtml(a.display_name),
                     `<code class="code">${a.app_id}</code>`,
                     new Date(a.created_at).toLocaleDateString(),
                 ])
@@ -281,92 +336,6 @@ function openCreateAppModal() {
     openModal('createAppOverlay');
 }
 
-// ---- Users ----
-async function loadUsers() {
-    try {
-        const resp = await api.get('/admin/users');
-        state.users = resp.users || [];
-        const tableDiv = document.getElementById('usersTable');
-
-        if (state.users.length === 0) {
-            tableDiv.innerHTML = '<div class="empty-state"><div class="empty-icon">Users</div><p>No users found.</p></div>';
-            return;
-        }
-
-        tableDiv.innerHTML = renderTable(
-            ['ID', 'Email', 'Name', 'Role', 'Created'],
-            state.users.map(u => [
-                u.id,
-                u.email,
-                u.name || '-',
-                u.role ? `<span class="badge badge-info">${u.role}</span>` : `<span class="badge">member</span>`,
-                u.created_at ? new Date(u.created_at).toLocaleDateString() : '-',
-            ])
-        );
-    } catch (e) {
-        // If admin/users endpoint is not available, show a message
-        document.getElementById('usersTable').innerHTML =
-            '<div class="empty-state"><div class="empty-icon">Users</div><p>User management API not available. Check server configuration.</p></div>';
-    }
-}
-
-async function createUser(name, email, password) {
-    try {
-        await api.request('POST', '/auth/register', { name, email, password });
-        closeModal('createUserOverlay');
-        showToast(`User "${email}" created`, 'success');
-        loadUsers();
-    } catch (e) {
-        showToast(e.message || 'Failed to create user', 'error');
-    }
-}
-
-function openCreateUserModal() {
-    document.getElementById('newUserName').value = '';
-    document.getElementById('newUserEmail').value = '';
-    document.getElementById('newUserPassword').value = '';
-    openModal('createUserOverlay');
-}
-
-// ---- Settings ----
-async function loadSettings() {
-    // Try to get server info from health endpoint
-    let backendInfo = { storage: 'Unknown', database: 'Unknown' };
-    try {
-        const resp = await fetch('/health');
-        const data = await resp.json();
-        if (data.backend) backendInfo = data.backend;
-    } catch (e) { /* use defaults */ }
-
-    const infoDiv = document.getElementById('serverInfo');
-    infoDiv.innerHTML = `
-        <div class="info-item">
-            <div class="info-label">Server Version</div>
-            <div class="info-value">Shorebird Self-Hosted v1.0</div>
-        </div>
-        <div class="info-item">
-            <div class="info-label">API Base URL</div>
-            <div class="info-value"><code class="code">${window.location.origin}/api/v1</code></div>
-        </div>
-        <div class="info-item">
-            <div class="info-label">Auth Endpoint</div>
-            <div class="info-value"><code class="code">${window.location.origin}/auth</code></div>
-        </div>
-        <div class="info-item">
-            <div class="info-label">Storage Backend</div>
-            <div class="info-value"><span class="badge badge-info">${backendInfo.storage}</span></div>
-        </div>
-        <div class="info-item">
-            <div class="info-label">Database Backend</div>
-            <div class="info-value"><span class="badge badge-success">${backendInfo.database}</span></div>
-        </div>
-        <div class="info-item">
-            <div class="info-label">UI Version</div>
-            <div class="info-value">1.0.0</div>
-        </div>
-    `;
-}
-
 // ---- Helpers ----
 function renderTable(headers, rows) {
     let html = '<table><thead><tr>';
@@ -405,7 +374,9 @@ function copyToClipboard(text) {
 // ---- Admin Users ----
 async function loadUsers() {
     try {
+        const admin = state.user;
         const resp = await api.get('/admin/users');
+        if (state.user !== admin) return;
         state.users = resp.users || [];
         const tableDiv = document.getElementById('usersTable');
         if (state.users.length === 0) {
@@ -421,23 +392,49 @@ async function loadUsers() {
                 u.role ? `<span class="badge badge-info">${escapeHtml(u.role)}</span>` : '<span class="badge">member</span>',
                 u.email_verified ? '<span class="badge badge-success">verified</span>' : '<span class="badge badge-warning">pending</span>',
                 u.is_admin ? '<span class="badge badge-success">admin</span>' : '<span class="badge">user</span>',
-                `<button class="btn btn-ghost" onclick="verifyUserEmail(${u.id})">Verify</button>
-                 <button class="btn btn-ghost" onclick="setUserAdmin(${u.id}, ${!u.is_admin})">${u.is_admin ? 'Revoke admin' : 'Make admin'}</button>`,
+                `${u.email_verified ? '' : `<button class="btn btn-ghost resend-verification">Resend verification</button>
+                 <button class="btn btn-ghost mark-verified">Mark verified</button>`}
+                 <button class="btn btn-ghost reset-2fa">Reset 2FA</button>
+                 <button class="btn btn-ghost change-admin">${u.is_admin ? 'Revoke admin' : 'Make admin'}</button>`,
             ])
         );
+        tableDiv.querySelectorAll('tbody tr').forEach((row, index) => {
+            const user = state.users[index];
+            if (!user.email_verified) {
+                const resend = row.querySelector('.resend-verification');
+                resend.onclick = () => resendVerification(user.id, resend);
+                row.querySelector('.mark-verified').onclick = () => confirmVerification(user);
+            }
+            row.querySelector('.reset-2fa').onclick = () => security.resetFactors(user);
+            row.querySelector('.change-admin').onclick = () => setUserAdmin(user.id, !user.is_admin);
+        });
     } catch {
         document.getElementById('usersTable').innerHTML =
             '<div class="empty-state"><p>Admin access required for user management.</p></div>';
     }
 }
 
-async function verifyUserEmail(userId) {
+function confirmVerification(user) {
+    confirmAction('Mark email verified?', `Only continue if you independently verified the identity of ${user.email}. This skips email confirmation. Two-step verification still applies if enabled.`, async () => {
+        try {
+            await api.post(`/admin/users/${user.id}/verify-email`, { email: user.email, confirm_verified: true });
+            showToast('Email marked verified', 'success');
+            loadUsers();
+        } catch (error) {
+            showToast(error.message || 'Could not mark email verified', 'error');
+        }
+    }, 'Mark verified');
+}
+
+async function resendVerification(userId, button) {
+    button.disabled = true;
     try {
-        await api.post(`/admin/users/${userId}/verify-email`, {});
-        showToast('User email verified', 'success');
-        loadUsers();
-    } catch (e) {
-        showToast(e.message || 'Failed to verify email', 'error');
+        await api.post(`/admin/users/${userId}/resend-verification`, {});
+        showToast('Verification email sent', 'success');
+    } catch (error) {
+        showToast(error.message || 'Could not send verification email', 'error');
+    } finally {
+        button.disabled = false;
     }
 }
 
@@ -535,8 +532,13 @@ async function addOrganizationUser(orgId, email, role) {
     }
 }
 
-// ---- Settings override ----
+// ---- Settings ----
 async function loadSettings() {
+    const user = state.user;
+    const admin = user?.is_admin && !user.must_change_password;
+    document.getElementById('adminSettingsCard').hidden = !admin;
+    document.getElementById('registrationFields').disabled = true;
+    if (admin) security.loadSmtp();
     let backendInfo = { storage: 'Unknown', database: 'Unknown' };
     try {
         const resp = await fetch('/health');
@@ -553,8 +555,10 @@ async function loadSettings() {
         <div class="info-item"><div class="info-label">Current User</div><div class="info-value">${escapeHtml(state.user?.email || '-')}</div></div>
     `;
 
+    if (!admin || user !== state.user) return;
     try {
         const resp = await api.get('/admin/settings');
+        if (user !== state.user) return;
         const settings = resp.settings || {};
         document.getElementById('settingRegistrationEnabled').checked = settings.registration_enabled === 'true';
         document.getElementById('settingSsoRegistrationEnabled').checked = settings.sso_registration_enabled === 'true';
@@ -563,8 +567,9 @@ async function loadSettings() {
         document.getElementById('casdoorClientId').value = settings.casdoor_client_id || '';
         document.getElementById('casdoorClientSecret').value = '';
         document.getElementById('casdoorOrganization').value = settings.casdoor_organization || 'built-in';
+        document.getElementById('registrationFields').disabled = false;
     } catch {
-        document.getElementById('adminSettingsForm').innerHTML = '<p style="color:var(--text-muted);font-size:14px;">Admin access required for server settings.</p>';
+        showToast('Could not load registration settings. Reopen Settings to try again.', 'error');
     }
 }
 
@@ -579,11 +584,16 @@ document.addEventListener('DOMContentLoaded', () => {
         const password = document.getElementById('loginPassword').value;
         const errorDiv = document.getElementById('loginError');
         errorDiv.style.display = 'none';
+        document.getElementById('loginNotice').textContent = '';
+        const submit = e.target.querySelector('[type="submit"]');
+        submit.disabled = true;
         try {
             await login(email, password);
         } catch (err) {
             errorDiv.textContent = err.message || 'Login failed. Check your credentials.';
             errorDiv.style.display = 'block';
+        } finally {
+            submit.disabled = false;
         }
     });
 
@@ -624,15 +634,6 @@ document.addEventListener('DOMContentLoaded', () => {
         const name = document.getElementById('appDisplayName').value;
         const orgId = document.getElementById('appOrganizationId').value;
         await createApp(name, orgId);
-    });
-
-    // Create user form
-    document.getElementById('createUserForm').addEventListener('submit', async e => {
-        e.preventDefault();
-        const name = document.getElementById('newUserName').value;
-        const email = document.getElementById('newUserEmail').value;
-        const password = document.getElementById('newUserPassword').value;
-        await createUser(name, email, password);
     });
 
     document.getElementById('passwordResetForm').addEventListener('submit', async e => {
@@ -694,7 +695,7 @@ document.addEventListener('DOMContentLoaded', () => {
             await api.request('PUT', '/admin/settings', body);
             showToast('Settings saved', 'success');
             loadPublicSettings();
-            loadSettings();
+            document.getElementById('casdoorClientSecret').value = '';
         } catch (err) {
             showToast(err.message || 'Failed to save settings', 'error');
         }
@@ -723,6 +724,9 @@ document.addEventListener('DOMContentLoaded', () => {
         showCurrentRoute();
     });
     window.addEventListener('popstate', showCurrentRoute);
+    window.addEventListener('pageshow', event => {
+        if (event.persisted) showCurrentRoute();
+    });
 
     document.getElementById('logoutBtn').addEventListener('click', signOut);
 
@@ -738,13 +742,15 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
+    if (initialAuthFragment) {
+        security.openLink(initialAuthFragment);
+        initialAuthFragment = null;
+        return;
+    }
+
     // Auto-login if token exists
     if (state.token) {
-        const path = sessionStorage.getItem('shorebird_return_path');
-        sessionStorage.removeItem('shorebird_return_path');
-        if (location.pathname === '/' && /^\/(account(\/api-keys)?|orgs\/\d+\/settings\/service-accounts\/\d+)$/.test(path)) {
-            history.replaceState(null, '', path);
-        }
+        restoreReturnPath();
         loadCurrentUser().then(() => {
             showApp();
             showCurrentRoute();
@@ -972,7 +978,6 @@ function confirmDeleteCurrentRelease() {
 
 // Export functions for inline onclick handlers
 window.openCreateAppModal = openCreateAppModal;
-window.openCreateUserModal = openCreateUserModal;
 window.openCreateOrgModal = openCreateOrgModal;
 window.openAddOrgUserModal = openAddOrgUserModal;
 window.loadOrganizationMembers = loadOrganizationMembers;
@@ -983,8 +988,6 @@ window.confirmDeleteCurrentApp = confirmDeleteCurrentApp;
 window.openReleasePage = openReleasePage;
 window.showReleaseTab = showReleaseTab;
 window.confirmDeleteCurrentRelease = confirmDeleteCurrentRelease;
-window.verifyUserEmail = verifyUserEmail;
-window.setUserAdmin = setUserAdmin;
 window.confirmDeleteApp = confirmDeleteApp;
 window.copyToClipboard = copyToClipboard;
 window.closeModal = closeModal;
