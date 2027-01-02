@@ -3,7 +3,11 @@ const security = (() => {
     const el = id => document.getElementById(id);
     const factorPath = '/auth/api/mfa';
     const canUsePasskeys = !!(window.isSecureContext && window.PublicKeyCredential && navigator.credentials);
-    const dialogs = ['inviteDialog', 'confirmPrivateDialog', 'privateInviteDialog', 'acceptInviteDialog', 'mfaDialog', 'resetFactorDialog', 'factorDialog', 'recoveryDialog'].map(el);
+    const dialogs = [
+        'registerOverlay', 'forcePasswordOverlay', 'changePasswordDialog', 'changeEmailDialog',
+        'inviteDialog', 'confirmPrivateDialog', 'privateInviteDialog', 'acceptInviteDialog',
+        'mfaDialog', 'resetFactorDialog', 'factorDialog', 'recoveryDialog',
+    ].map(el);
     let view = 0;
 
     function notice(node, message, error = false) {
@@ -16,18 +20,57 @@ const security = (() => {
         node.textContent = active ? on : off;
     }
 
+    for (const input of document.querySelectorAll('input[type="password"]')) {
+        const field = document.createElement('div');
+        field.className = 'password-field';
+        const button = el('passwordToggle').content.firstElementChild.cloneNode(true);
+        const label = input.labels[0].textContent.toLowerCase();
+        button.setAttribute('aria-controls', input.id);
+        input.spellcheck = false;
+        input.setAttribute('autocapitalize', 'none');
+        input.before(field);
+        field.append(input, button);
+
+        function reveal(visible) {
+            input.type = visible ? 'text' : 'password';
+            const action = visible ? 'Hide' : 'Show';
+            button.querySelector('span').textContent = action;
+            button.querySelector('use').setAttribute('href', visible ? '#icon-eye-off' : '#icon-eye');
+            button.setAttribute('aria-label', `${action} ${label}`);
+        }
+        button.onclick = () => reveal(input.type === 'password');
+        input.form.addEventListener('reset', () => reveal(false));
+        reveal(false);
+    }
+
+    for (const confirm of document.querySelectorAll('input[data-match]')) {
+        const password = el(confirm.dataset.match);
+        const error = confirm.form.querySelector('.key-error');
+        error.id = confirm.id + 'Error';
+        confirm.setAttribute('aria-describedby', error.id);
+        function clearMismatch() {
+            if (!confirm.hasAttribute('aria-invalid')) return;
+            confirm.removeAttribute('aria-invalid');
+            error.textContent = '';
+        }
+        confirm.addEventListener('input', clearMismatch);
+        password.addEventListener('input', clearMismatch);
+        confirm.form.addEventListener('reset', clearMismatch);
+    }
+
     function clear() {
         view++;
         for (const dialog of dialogs) {
             if (dialog.open) dialog.close();
             dialog.querySelector('form')?.reset();
         }
+        el('loginForm').reset();
         el('recoveryCodes').value = '';
         el('privateInviteUrl').value = '';
         el('smtpCard').hidden = true;
         el('smtpForm').reset();
         el('smtpTestForm').reset();
-        el('casdoorClientSecret').value = '';
+        el('adminSettingsForm').reset();
         el('securityOptions').hidden = true;
         el('passkeyList').replaceChildren();
     }
@@ -37,11 +80,13 @@ const security = (() => {
     for (const dialog of dialogs) {
         const form = dialog.querySelector('form');
         if (!form) continue;
-        dialog.querySelector('[data-cancel]').onclick = () => dialog.close();
+        const cancel = dialog.querySelector('[data-cancel]');
+        if (cancel) cancel.onclick = () => dialog.close();
         dialog.addEventListener('cancel', event => {
-            if (form.ariaBusy === 'true') event.preventDefault();
+            if (!cancel || form.ariaBusy === 'true') event.preventDefault();
         });
         dialog.addEventListener('close', () => {
+            if (dialog.open) return;
             form.reset();
             form.onsubmit = null;
             form.querySelector('.key-error').textContent = '';
@@ -53,6 +98,21 @@ const security = (() => {
         const current = view;
         const error = form.querySelector('.key-error');
         error.textContent = '';
+        const confirm = form.querySelector('input[data-match]');
+        if (confirm) {
+            const password = el(confirm.dataset.match);
+            if (confirm.value !== password.value) {
+                error.textContent = 'Passwords do not match. Enter the same password in both fields.';
+                confirm.setAttribute('aria-invalid', 'true');
+                confirm.focus();
+                return;
+            }
+            if (new TextEncoder().encode(password.value).length > 72) {
+                error.textContent = 'Choose a shorter password (up to 72 bytes).';
+                password.focus();
+                return;
+            }
+        }
         form.ariaBusy = 'true';
         const buttons = form.querySelectorAll('button');
         buttons.forEach(button => button.disabled = true);
@@ -71,6 +131,91 @@ const security = (() => {
             event.preventDefault();
             runAction(form, action);
         };
+    }
+
+    el('showRegister').onclick = event => {
+        event.preventDefault();
+        onSubmit(el('registerForm'), async active => {
+            const email = el('regEmail').value.trim();
+            await api.post('/auth/register', { name: el('regName').value, email, password: el('regPassword').value });
+            if (!active()) return;
+            el('registerOverlay').close();
+            el('loginEmail').value = email;
+            notice(el('loginNotice'), 'Check your email to verify your account before signing in.');
+        });
+        el('registerOverlay').showModal();
+    };
+
+    function changePassword(forced = false) {
+        const dialog = el(forced ? 'forcePasswordOverlay' : 'changePasswordDialog');
+        const form = el(forced ? 'forcePasswordForm' : 'changePasswordForm');
+        onSubmit(form, async active => {
+            await api.patch('/users/me/password', {
+                current_password: forced ? '' : el('currentPassword').value,
+                new_password: el(forced ? 'forceNewPassword' : 'newPassword').value,
+            });
+            if (!active()) return;
+            dialog.close();
+            showToast('Password changed', 'success');
+            if (forced) {
+                state.mustChangePassword = state.user.must_change_password = false;
+                showCurrentRoute();
+            }
+        });
+        dialog.showModal();
+    }
+
+    el('forceSignOut').onclick = signOut;
+    el('settingsPasswordBtn').onclick = el('changePasswordBtn').onclick = () => changePassword();
+
+    function showAccountEmail(email) {
+        state.user.email = email;
+        el('currentUserEmail').textContent = el('accountEmail').textContent = email;
+        badge(el('accountVerified'), state.user.email_verified, 'Verified', 'Unverified');
+    }
+
+    function changeEmail(emailCodesEnabled) {
+        const dialog = el('changeEmailDialog');
+        const form = el('changeEmailForm');
+        const details = el('emailChangeDetails');
+        const address = el('newEmail');
+        const password = el('emailPassword');
+        const code = el('emailCode');
+        const submit = el('emailSubmit');
+        const current = state.user.email;
+        let pending;
+        details.textContent = `You’ll keep signing in with ${current} until you verify the new address.`
+            + (emailCodesEnabled ? ' After verification, your two-step sign-in codes will go to the new address.' : '');
+        el('newEmailFields').hidden = address.disabled = password.disabled = false;
+        el('emailCodeGroup').hidden = code.disabled = true;
+        submit.textContent = 'Send code';
+        onSubmit(form, async active => {
+            if (!pending) {
+                const email = address.value.trim();
+                if (email === current) throw new Error('Enter a different email address.');
+                const result = await api.post('/users/me/email/begin', { email, current_password: password.value });
+                if (!active()) return;
+                password.value = '';
+                if (!result?.email || !result.challenge) throw new Error('Could not confirm the destination. Start again.');
+                pending = result;
+                details.textContent = `Enter the six-digit code sent to ${pending.email} within five minutes. Your sign-in email is still ${current}.`
+                    + (emailCodesEnabled ? ` This also moves two-step sign-in codes to ${pending.email}.` : '');
+                el('newEmailFields').hidden = address.disabled = password.disabled = true;
+                el('emailCodeGroup').hidden = code.disabled = false;
+                submit.textContent = 'Verify and change email';
+                code.focus();
+                return;
+            }
+            const { email } = await api.post('/users/me/email/finish', { challenge: pending.challenge, code: code.value.trim() });
+            if (!active()) return;
+            if (email !== pending.email) throw new Error('The account email changed. Reopen Account to check your current address.');
+            dialog.close();
+            state.user.email_verified = true;
+            showAccountEmail(email);
+            showToast(`Email changed. Use ${email} next time you sign in.`, 'success');
+            loadAccount();
+        });
+        dialog.showModal();
     }
 
     el('inviteUserBtn').onclick = () => {
@@ -133,7 +278,6 @@ const security = (() => {
             const name = el('inviteName').value.trim();
             if (!name || Array.from(name).length > 128) throw new Error('Enter a name with 1 to 128 characters.');
             const password = el('invitePassword').value;
-            if (new TextEncoder().encode(password).length > 72) throw new Error('Choose a shorter password (up to 72 bytes).');
             const { email } = await api.post('/auth/invitations/accept', { token, name, password });
             if (!active()) return;
             el('acceptInviteDialog').close();
@@ -366,8 +510,12 @@ const security = (() => {
         form.querySelector('button:not([hidden])')?.focus();
     }
 
-    async function loadFactors() {
+    async function loadAccount() {
         const current = view;
+        el('accountId').textContent = state.user.id;
+        showAccountEmail(state.user.email);
+        el('changeEmailBtn').disabled = true;
+        el('changeEmailHint').textContent = '';
         el('securityStatus').textContent = 'Checking verification methods…';
         el('securityState').className = 'badge';
         el('securityState').textContent = '';
@@ -379,11 +527,15 @@ const security = (() => {
             el('securityStatus').textContent = '';
             el('securityOptions').hidden = false;
         } catch {
-            if (current === view) el('securityStatus').textContent = 'Could not load verification methods. Reopen Account to try again.';
+            if (current === view) el('securityStatus').textContent = 'Could not load email and verification settings. Reopen Account to try again.';
         }
     }
 
     function renderFactors(data) {
+        if (data.email) showAccountEmail(data.email);
+        el('changeEmailBtn').disabled = !data.email_available;
+        el('changeEmailBtn').onclick = () => changeEmail(data.email_enabled);
+        el('changeEmailHint').textContent = data.email_available ? '' : 'Changing email requires outgoing mail. Ask your administrator to configure SMTP.';
         const keys = data.passkeys || [];
         const enabled = data.email_enabled || keys.length > 0;
         badge(el('securityState'), enabled, 'On', 'Off');
@@ -393,7 +545,7 @@ const security = (() => {
             : 'Passkeys require a supported browser and a secure server address.';
         el('addPasskeyBtn').disabled = !usable;
         el('addPasskeyBtn').onclick = () => manageFactor('passkeys/begin', 'Add passkey',
-            'Choose a name you’ll recognize and confirm your password.', 'Create passkey');
+            'Choose a name, then verify your identity with your device or security key.', 'Create passkey');
         const list = el('passkeyList');
         list.replaceChildren();
         for (const key of keys) {
@@ -437,6 +589,14 @@ const security = (() => {
         const code = el('factorCode');
         const submit = el('factorSubmit');
         const passkey = path === 'passkeys/begin';
+        const enroll = passkey || path === 'email/begin';
+        const account = state.user.email;
+        const confirm = el('confirmFactor');
+        el('confirmFactorGroup').hidden = confirm.disabled = !enroll;
+        confirm.checked = false;
+        el('confirmFactorLabel').textContent = passkey
+            ? `I want to add a passkey to ${account} for two-step verification.`
+            : `I want to use email codes at ${account} for two-step verification.`;
         el('factorTitle').textContent = title;
         el('factorHint').textContent = hint;
         submit.textContent = label;
@@ -446,6 +606,7 @@ const security = (() => {
         let challenge;
         onSubmit(form, async active => {
             const body = { current_password: password.value };
+            if (path === 'email/begin') body.email = account;
             if (id != null) body.id = id;
             const keyName = name.value.trim();
             if (passkey && (!keyName || Array.from(keyName).length > 64)) throw new Error('Use 1 to 64 characters for the passkey name.');
@@ -457,15 +618,18 @@ const security = (() => {
                 if (!active()) return;
                 password.value = '';
                 if (path === 'email/begin') {
+                    if (result.email !== account) throw new Error('Your email changed. Reopen Account to check your address and start again.');
                     challenge = result.challenge;
-                    el('factorHint').textContent = `Enter the six-digit code sent to ${state.user.email}.`;
-                    submit.textContent = 'Verify code';
+                    el('factorHint').textContent = `Enter the six-digit code sent to ${result.email} to enable email codes.`;
+                    submit.textContent = 'Verify and enable';
+                    el('confirmFactorGroup').hidden = confirm.disabled = true;
                     el('factorPasswordGroup').hidden = password.disabled = true;
                     el('factorCodeGroup').hidden = code.disabled = false;
                     code.focus();
                     return;
                 }
                 if (passkey) {
+                    if (result.publicKey.user.name !== account) throw new Error('Your email changed. Reopen Account to check your address and start again.');
                     const credential = await usePasskey(result.publicKey, true);
                     if (!active()) return;
                     result = await api.post(factorPath + '/passkeys/finish', { challenge: result.challenge, name: keyName, credential });
@@ -475,7 +639,7 @@ const security = (() => {
             dialog.close();
             if (result?.recovery_codes?.length) showRecovery(result.recovery_codes);
             else showToast('Verification methods updated', 'success');
-            loadFactors();
+            loadAccount();
         });
         dialog.showModal();
         (passkey ? name : password).focus();
@@ -502,5 +666,5 @@ const security = (() => {
         }
     }
 
-    return { openLink, verifySignIn, loadFactors, loadSmtp, resetFactors, clear };
+    return { openLink, verifySignIn, loadAccount, loadSmtp, resetFactors, changePassword, clear };
 })();

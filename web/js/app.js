@@ -37,7 +37,8 @@ const api = {
         if (res.status === 204) return null;
         if (res.status === 401 && opts.headers.Authorization === `Bearer ${state.token}`) {
             logout();
-            throw new Error('Unauthorized');
+            document.getElementById('loginNotice').textContent = 'Your session ended. Sign in again to continue.';
+            throw new Error('Your session ended. Sign in again to continue.');
         }
         const data = await res.json().catch(() => {
             throw new Error('The server returned an unexpected response. Please try again.');
@@ -80,7 +81,7 @@ function navigate(page, service) {
     if (page === 'users') loadUsers();
     if (page === 'organizations') loadOrganizations();
     if (page === 'settings') loadSettings();
-    if (page === 'account') security.loadFactors();
+    if (page === 'account') security.loadAccount();
     if (page === 'account' || page === 'api-keys') openCredentialView(page, service);
 }
 
@@ -97,7 +98,7 @@ function showCurrentRoute() {
     if (!state.token || !state.user) return;
     if (state.mustChangePassword || state.user.must_change_password) {
         navigate('settings');
-        openModal('forcePasswordOverlay');
+        security.changePassword(true);
         return;
     }
     const path = location.pathname;
@@ -189,8 +190,6 @@ function logout() {
     closeModal('confirmModal');
     state.confirmCallback = null;
     clearCredentialView();
-    document.getElementById('adminSettingsForm').reset();
-    document.getElementById('changePasswordForm').reset();
     document.getElementById('loginNotice').textContent = '';
     document.getElementById('usersTable').replaceChildren();
     state.users = [];
@@ -214,14 +213,6 @@ function showApp() {
     document.getElementById('inviteUserBtn').hidden = !state.user?.is_admin;
     document.getElementById('loginPage').style.display = 'none';
     document.getElementById('appContainer').classList.add('active');
-}
-
-async function register(name, email, password) {
-    await api.request('POST', '/auth/register', { name, email, password });
-    closeModal('registerOverlay');
-    document.getElementById('registerForm').reset();
-    document.getElementById('loginEmail').value = email;
-    document.getElementById('loginNotice').textContent = 'Check your email to verify your account before signing in.';
 }
 
 // ---- Dashboard ----
@@ -388,6 +379,7 @@ async function loadUsers() {
             tableDiv.innerHTML = '<div class="empty-state"><p>No users found.</p></div>';
             return;
         }
+        const verifiedAdmins = state.users.filter(user => user.is_admin && user.email_verified);
         tableDiv.innerHTML = renderTable(
             ['ID', 'Email', 'Name', 'Organization roles', 'Verified', 'Server admin', 'Actions'],
             state.users.map(u => [
@@ -396,11 +388,11 @@ async function loadUsers() {
                 escapeHtml(u.name || '-'),
                 u.role ? `<span class="badge badge-info">${escapeHtml(u.role)}</span>` : '<span class="badge">member</span>',
                 u.email_verified ? '<span class="badge badge-success">verified</span>' : '<span class="badge badge-warning">pending</span>',
-                u.is_admin ? '<span class="badge badge-success">Yes</span>' : '<span class="badge">No</span>',
+                `<span class="badge ${u.is_admin ? 'badge-success' : 'badge-neutral'}">${u.is_admin ? 'Yes' : 'No'}</span>
+                 <button class="btn btn-outline change-admin">${u.is_admin ? 'Revoke server admin' : 'Grant server admin'}</button>`,
                 `${u.email_verified ? '' : `<button class="btn btn-ghost resend-verification">Resend verification</button>
                  <button class="btn btn-ghost mark-verified">Mark verified</button>`}
-                 <button class="btn btn-ghost reset-2fa">Reset 2FA</button>
-                 <button class="btn btn-ghost change-admin">${u.is_admin ? 'Revoke admin' : 'Make admin'}</button>`,
+                 <button class="btn btn-ghost reset-2fa">Reset 2FA</button>`,
             ])
         );
         tableDiv.querySelectorAll('tbody tr').forEach((row, index) => {
@@ -411,7 +403,22 @@ async function loadUsers() {
                 row.querySelector('.mark-verified').onclick = () => confirmVerification(user);
             }
             row.querySelector('.reset-2fa').onclick = () => security.resetFactors(user);
-            row.querySelector('.change-admin').onclick = () => setUserAdmin(user.id, !user.is_admin);
+            const change = row.querySelector('.change-admin');
+            const reason = !user.is_admin && !user.email_verified
+                ? 'Verify this email before granting server admin access.'
+                : user.is_admin && !verifiedAdmins.some(other => other.id !== user.id)
+                    ? 'Grant another verified user server admin access first.' : '';
+            if (reason) {
+                const hint = document.createElement('p');
+                hint.className = 'form-hint';
+                hint.id = `adminHint-${user.id}`;
+                hint.textContent = reason;
+                change.after(hint);
+                change.disabled = true;
+                change.setAttribute('aria-describedby', hint.id);
+            } else {
+                change.onclick = () => confirmAdminChange(user);
+            }
         });
     } catch {
         document.getElementById('usersTable').innerHTML =
@@ -443,14 +450,34 @@ async function resendVerification(userId, button) {
     }
 }
 
-async function setUserAdmin(userId, isAdmin) {
-    try {
-        await api.post(`/admin/users/${userId}/admin`, { is_admin: isAdmin });
-        showToast('Admin status updated', 'success');
+function confirmAdminChange(user) {
+    const grant = !user.is_admin;
+    const label = grant ? 'Grant server admin' : 'Revoke server admin';
+    const target = `${user.email} (user ID ${user.id})`;
+    const effect = grant
+        ? `${target} will be able to manage all users and server settings.`
+        : `${target} will lose access to user management and server settings.`;
+    confirmAction(label + '?', `${effect} Organization roles won’t change.`, async () => {
+        const actor = state.user;
+        try {
+            await api.post(`/admin/users/${user.id}/admin`, { is_admin: grant });
+            if (state.user !== actor) return;
+            showToast(`Server admin access ${grant ? 'granted to' : 'revoked for'} ${user.email}.`, 'success');
+            if (actor.id === user.id && !grant) {
+                actor.is_admin = false;
+                state.users = [];
+                document.getElementById('usersTable').replaceChildren();
+                showApp();
+                history.replaceState(null, '', '/account');
+                showCurrentRoute();
+                return;
+            }
+        } catch (error) {
+            if (state.user !== actor) return;
+            showToast(error.message || 'Could not update server admin access.', 'error');
+        }
         loadUsers();
-    } catch (e) {
-        showToast(e.message || 'Failed to update admin status', 'error');
-    }
+    }, label);
 }
 
 // ---- Organizations ----
@@ -602,36 +629,11 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    // Register form (modal)
-    document.getElementById('registerForm').addEventListener('submit', async e => {
-        e.preventDefault();
-        const name = document.getElementById('regName').value;
-        const email = document.getElementById('regEmail').value;
-        const password = document.getElementById('regPassword').value;
-        try {
-            await register(name, email, password);
-        } catch (err) {
-            showToast(err.message || 'Registration failed', 'error');
-        }
-    });
-
-    // Show register modal
-    document.getElementById('showRegister').addEventListener('click', e => {
-        e.preventDefault();
-        document.getElementById('regName').value = '';
-        document.getElementById('regEmail').value = '';
-        document.getElementById('regPassword').value = '';
-        openModal('registerOverlay');
-    });
-
     document.getElementById('showPasswordReset').addEventListener('click', e => {
         e.preventDefault();
         document.getElementById('resetEmail').value = document.getElementById('loginEmail').value || '';
         openModal('passwordResetOverlay');
     });
-
-    function closeRegister() { closeModal('registerOverlay'); }
-    window.closeRegister = closeRegister;
 
     // Create app form
     document.getElementById('createAppForm').addEventListener('submit', async e => {
@@ -650,38 +652,6 @@ document.addEventListener('DOMContentLoaded', () => {
             showToast('Password reset email sent if the account exists', 'success');
         } catch (err) {
             showToast(err.message || 'Failed to request reset', 'error');
-        }
-    });
-
-    document.getElementById('changePasswordForm').addEventListener('submit', async e => {
-        e.preventDefault();
-        try {
-            await api.patch('/users/me/password', {
-                current_password: document.getElementById('currentPassword').value,
-                new_password: document.getElementById('newPassword').value,
-            });
-            document.getElementById('changePasswordForm').reset();
-            showToast('Password changed', 'success');
-        } catch (err) {
-            showToast(err.message || 'Failed to change password', 'error');
-        }
-    });
-
-    document.getElementById('forcePasswordForm').addEventListener('submit', async e => {
-        e.preventDefault();
-        try {
-            await api.patch('/users/me/password', {
-                current_password: '',
-                new_password: document.getElementById('forceNewPassword').value,
-            });
-            state.mustChangePassword = false;
-            if (state.user) state.user.must_change_password = false;
-            closeModal('forcePasswordOverlay');
-            document.getElementById('forcePasswordForm').reset();
-            showToast('Password updated', 'success');
-            showCurrentRoute();
-        } catch (err) {
-            showToast(err.message || 'Failed to update password', 'error');
         }
     });
 

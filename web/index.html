@@ -14,7 +14,7 @@
         }
         let initialAuthFragment = takeAuthFragment();
     </script>
-    <link rel="stylesheet" href="/web/css/style.css?v=account-security-1">
+    <link rel="stylesheet" href="/web/css/style.css?v=account-security-2">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230891b2'/><path fill='white' d='M3 17l7-1C8 13 6 9 5 5c5 1 10 4 13 8l3-2q3-2 5 1l4 1-4 1c-3 6-9 9-16 7l-7 4 3-5z'/></svg>">
 </head>
 <body>
@@ -51,7 +51,20 @@
     <symbol id="icon-patches" viewBox="0 0 20 20">
         <path d="m2 6 8-4 8 4-8 4zM2 10l8 4 8-4M2 14l8 4 8-4"/>
     </symbol>
+    <symbol id="icon-eye" viewBox="0 0 20 20">
+        <path d="M1 10Q10 -3 19 10Q10 23 1 10Z"/>
+        <circle cx="10" cy="10" r="3"/>
+    </symbol>
+    <symbol id="icon-eye-off" viewBox="0 0 20 20">
+        <path d="M2 2l16 16M5 5q-2 1-4 5 6 9 13 5m-6-11q6-2 11 6l-2 3"/>
+    </symbol>
 </svg>
+<template id="passwordToggle">
+    <button type="button" class="btn btn-ghost toggle-password">
+        <svg class="icon" aria-hidden="true"><use href="#icon-eye"/></svg>
+        <span>Show</span>
+    </button>
+</template>
 <div class="toast-container" id="toastContainer" role="status"></div>
 
 <!-- ============================================================
@@ -86,29 +99,32 @@
 </div>
 
 <!-- Registration modal on login page -->
-<div id="registerOverlay" class="modal-overlay">
-    <div class="modal">
-        <h3>Create Account</h3>
-        <form id="registerForm">
-            <div class="form-group">
-                <label for="regName">Name</label>
-                <input type="text" id="regName" placeholder="Your name" required>
-            </div>
-            <div class="form-group">
-                <label for="regEmail">Email</label>
-                <input type="email" id="regEmail" placeholder="you@example.com" required>
-            </div>
-            <div class="form-group">
-                <label for="regPassword">Password</label>
-                <input type="password" id="regPassword" autocomplete="new-password" placeholder="Min 6 characters" required minlength="6">
-            </div>
-            <div class="modal-actions">
-                <button type="button" class="btn btn-outline" onclick="closeRegister()">Cancel</button>
-                <button type="submit" class="btn btn-primary">Create Account</button>
-            </div>
-        </form>
-    </div>
-</div>
+<dialog id="registerOverlay" class="modal" aria-labelledby="registerTitle">
+    <h3 id="registerTitle">Create account</h3>
+    <form id="registerForm">
+        <div class="form-group">
+            <label for="regName">Name</label>
+            <input type="text" id="regName" placeholder="Your name" required>
+        </div>
+        <div class="form-group">
+            <label for="regEmail">Email</label>
+            <input type="email" id="regEmail" placeholder="you@example.com" required>
+        </div>
+        <div class="form-group">
+            <label for="regPassword">New password</label>
+            <input type="password" id="regPassword" autocomplete="new-password" placeholder="Min 6 characters" required minlength="6">
+        </div>
+        <div class="form-group">
+            <label for="regConfirmPassword">Confirm password</label>
+            <input type="password" id="regConfirmPassword" autocomplete="new-password" data-match="regPassword" required>
+        </div>
+        <p class="key-error" role="alert"></p>
+        <div class="modal-actions">
+            <button type="button" class="btn btn-outline" data-cancel>Cancel</button>
+            <button type="submit" class="btn btn-primary">Create Account</button>
+        </div>
+    </form>
+</dialog>
 
 <!-- ============================================================
      APP SHELL (hidden until authenticated)
@@ -212,6 +228,7 @@
                     <h3>All Users</h3>
                     <button class="btn btn-primary" id="inviteUserBtn" hidden>Invite user</button>
                 </div>
+                <p class="card-message">Server admins manage users and server settings. Organization roles apply only within each organization. Keep at least one verified server admin.</p>
                 <div class="card-body credential-table" id="usersTable"></div>
             </div>
         </section>
@@ -235,6 +252,24 @@
         </section>
 
         <section id="page-account" class="page-section">
+            <div class="card" id="identityCard">
+                <div class="card-header">
+                    <h3>Sign-in details</h3>
+                    <span class="account-id">User ID <code id="accountId" class="code"></code></span>
+                </div>
+                <div class="option-row">
+                    <div>
+                        <h4>Email <span class="badge" id="accountVerified"></span></h4>
+                        <p id="accountEmail"></p>
+                        <p id="changeEmailHint" class="form-hint"></p>
+                    </div>
+                    <button class="btn btn-outline" id="changeEmailBtn" aria-describedby="changeEmailHint" disabled>Change email</button>
+                </div>
+                <div class="option-row">
+                    <h4>Password</h4>
+                    <button class="btn btn-outline" id="changePasswordBtn">Change password</button>
+                </div>
+            </div>
             <div class="card" id="securityCard">
                 <div class="card-header">
                     <h3>Two-step verification</h3>
@@ -336,19 +371,9 @@
              ================================================ -->
         <section id="page-settings" class="page-section">
             <div class="card">
-                <div class="card-header"><h3>Personal Settings</h3></div>
-                <div class="card-body" style="padding:24px;">
-                    <form id="changePasswordForm" style="max-width:520px;">
-                        <div class="form-group">
-                            <label for="currentPassword">Current Password</label>
-                            <input type="password" id="currentPassword" required>
-                        </div>
-                        <div class="form-group">
-                            <label for="newPassword">New Password</label>
-                            <input type="password" id="newPassword" required minlength="6">
-                        </div>
-                        <button type="submit" class="btn btn-primary">Change Password</button>
-                    </form>
+                <div class="card-header">
+                    <h3>Personal settings</h3>
+                    <button class="btn btn-outline" id="settingsPasswordBtn">Change password</button>
                 </div>
             </div>
             <div class="card">
@@ -524,6 +549,10 @@
             <input id="invitePassword" type="password" autocomplete="new-password" minlength="6" required>
             <p class="form-hint">Use at least 6 characters.</p>
         </div>
+        <div class="form-group">
+            <label for="inviteConfirmPassword">Confirm password</label>
+            <input id="inviteConfirmPassword" type="password" autocomplete="new-password" data-match="invitePassword" required>
+        </div>
         <p class="key-error" role="alert"></p>
         <div class="modal-actions">
             <button type="button" class="btn btn-outline" data-cancel>Cancel</button>
@@ -586,6 +615,10 @@
             <input id="factorPassword" type="password" autocomplete="current-password" required>
             <p class="form-hint">Only use SSO? Set a password with Reset password on the sign-in page first.</p>
         </div>
+        <label class="setting-choice" id="confirmFactorGroup" hidden>
+            <input type="checkbox" id="confirmFactor" required disabled>
+            <span id="confirmFactorLabel"></span>
+        </label>
         <div class="form-group" id="factorCodeGroup">
             <label for="factorCode">Email code</label>
             <input id="factorCode" type="text" pattern="[0-9]{6}" inputmode="numeric" autocomplete="one-time-code" required>
@@ -634,20 +667,75 @@
     </div>
 </div>
 
-<div id="forcePasswordOverlay" class="modal-overlay">
-    <div class="modal">
-        <h3>Change Default Password</h3>
-        <form id="forcePasswordForm">
+<dialog id="forcePasswordOverlay" class="modal" aria-labelledby="forcePasswordTitle">
+    <h3 id="forcePasswordTitle">Change default password</h3>
+    <p class="description">Choose a new password to continue. Use at least 6 characters.</p>
+    <form id="forcePasswordForm">
+        <div class="form-group">
+            <label for="forceNewPassword">New password</label>
+            <input type="password" id="forceNewPassword" autocomplete="new-password" required minlength="6" autofocus>
+        </div>
+        <div class="form-group">
+            <label for="forceConfirmPassword">Confirm new password</label>
+            <input type="password" id="forceConfirmPassword" autocomplete="new-password" data-match="forceNewPassword" required>
+        </div>
+        <p class="key-error" role="alert"></p>
+        <div class="modal-actions">
+            <button type="button" class="btn btn-outline" id="forceSignOut">Sign out</button>
+            <button type="submit" class="btn btn-primary">Update password</button>
+        </div>
+    </form>
+</dialog>
+
+<dialog id="changePasswordDialog" class="modal" aria-labelledby="changePasswordTitle">
+    <h3 id="changePasswordTitle">Change password</h3>
+    <form id="changePasswordForm">
+        <div class="form-group">
+            <label for="currentPassword">Current password</label>
+            <input type="password" id="currentPassword" autocomplete="current-password" required autofocus>
+        </div>
+        <div class="form-group">
+            <label for="newPassword">New password</label>
+            <input type="password" id="newPassword" autocomplete="new-password" minlength="6" required>
+            <p class="form-hint">Use at least 6 characters.</p>
+        </div>
+        <div class="form-group">
+            <label for="confirmPassword">Confirm new password</label>
+            <input type="password" id="confirmPassword" autocomplete="new-password" data-match="newPassword" required>
+        </div>
+        <p class="key-error" role="alert"></p>
+        <div class="modal-actions">
+            <button type="button" class="btn btn-outline" data-cancel>Cancel</button>
+            <button type="submit" class="btn btn-primary">Change password</button>
+        </div>
+    </form>
+</dialog>
+
+<dialog id="changeEmailDialog" class="modal" aria-labelledby="changeEmailTitle">
+    <h3 id="changeEmailTitle">Change email</h3>
+    <form id="changeEmailForm">
+        <p id="emailChangeDetails" class="description" role="status"></p>
+        <div id="newEmailFields">
             <div class="form-group">
-                <label for="forceNewPassword">New Password</label>
-                <input type="password" id="forceNewPassword" required minlength="6">
+                <label for="newEmail">New email address</label>
+                <input type="email" id="newEmail" autocomplete="email" required autofocus>
             </div>
-            <div class="modal-actions">
-                <button type="submit" class="btn btn-primary">Update Password</button>
+            <div class="form-group">
+                <label for="emailPassword">Current password</label>
+                <input type="password" id="emailPassword" autocomplete="current-password" required>
             </div>
-        </form>
-    </div>
-</div>
+        </div>
+        <div class="form-group" id="emailCodeGroup" hidden>
+            <label for="emailCode">Verification code</label>
+            <input id="emailCode" type="text" pattern="[0-9]{6}" inputmode="numeric" autocomplete="one-time-code" required disabled>
+        </div>
+        <p class="key-error" role="alert"></p>
+        <div class="modal-actions">
+            <button type="button" class="btn btn-outline" data-cancel>Cancel</button>
+            <button type="submit" class="btn btn-primary" id="emailSubmit">Send code</button>
+        </div>
+    </form>
+</dialog>
 
 <div id="createOrgOverlay" class="modal-overlay">
     <div class="modal">
@@ -716,8 +804,8 @@
         </div>
     </div>
 </dialog>
-<script src="/web/js/app.js?v=account-security-1"></script>
-<script src="/web/js/account.js?v=account-security-1"></script>
-<script src="/web/js/security.js?v=account-security-1"></script>
+<script src="/web/js/app.js?v=account-security-2"></script>
+<script src="/web/js/account.js?v=account-security-2"></script>
+<script src="/web/js/security.js?v=account-security-2"></script>
 </body>
 </html>
