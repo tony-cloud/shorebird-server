@@ -14,7 +14,7 @@
         }
         let initialAuthFragment = takeAuthFragment();
     </script>
-    <link rel="stylesheet" href="/web/css/style.css?v=account-security-2">
+    <link rel="stylesheet" href="/web/css/style.css?v=responsive-1">
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230891b2'/><path fill='white' d='M3 17l7-1C8 13 6 9 5 5c5 1 10 4 13 8l3-2q3-2 5 1l4 1-4 1c-3 6-9 9-16 7l-7 4 3-5z'/></svg>">
 </head>
 <body>
@@ -80,7 +80,7 @@
         <form id="loginForm">
             <div class="form-group">
                 <label for="loginEmail">Email</label>
-                <input type="email" id="loginEmail" autocomplete="username" placeholder="admin@example.com" required autofocus>
+                <input type="email" id="loginEmail" autocomplete="username" placeholder="you@example.com" required autofocus>
             </div>
             <div class="form-group">
                 <label for="loginPassword">Password</label>
@@ -328,7 +328,7 @@
                     <h3 id="appDetailTitle">App</h3>
                     <button class="btn btn-outline" onclick="navigate('apps')">Back</button>
                 </div>
-                <div class="card-body" style="padding:24px;">
+                <div class="card-body padded-body">
                     <div class="tab-bar">
                         <button class="active" data-app-tab="releases" onclick="showAppTab('releases')">Releases</button>
                         <button data-app-tab="insights" onclick="showAppTab('insights')">Insights</button>
@@ -351,7 +351,7 @@
                     <h3 id="releaseDetailTitle">Release</h3>
                     <button class="btn btn-outline" onclick="openAppPage(state.currentApp?.app_id)">Back</button>
                 </div>
-                <div class="card-body" style="padding:24px;">
+                <div class="card-body padded-body">
                     <div class="tab-bar">
                         <button class="active" data-release-tab="overview" onclick="showReleaseTab('overview')">Overview</button>
                         <button data-release-tab="insights" onclick="showReleaseTab('insights')">Insights</button>
@@ -378,7 +378,7 @@
             </div>
             <div class="card">
                 <div class="card-header"><h3>Server Configuration</h3></div>
-                <div class="card-body" style="padding:24px;">
+                <div class="card-body padded-body">
                     <div class="info-grid" id="serverInfo"></div>
                 </div>
             </div>
@@ -804,7 +804,7 @@
         </div>
     </div>
 </dialog>
-<script src="/web/js/app.js?v=account-security-2"></script>
+<script src="/web/js/app.js?v=responsive-1"></script>
 <script src="/web/js/account.js?v=account-security-2"></script>
 <script src="/web/js/security.js?v=account-security-2"></script>
 </body>

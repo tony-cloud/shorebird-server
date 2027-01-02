@@ -334,12 +334,18 @@ function openCreateAppModal() {
 
 // ---- Helpers ----
 function renderTable(headers, rows) {
-    let html = '<table><thead><tr>';
-    headers.forEach(h => { html += `<th>${h}</th>`; });
-    html += '</tr></thead><tbody>';
+    // Keep the table semantics when narrow cards use a grid for each row.
+    let html = '<table role="table"><thead role="rowgroup"><tr role="row">';
+    headers.forEach(h => { html += `<th scope="col" role="columnheader">${h}</th>`; });
+    html += '</tr></thead><tbody role="rowgroup">';
     rows.forEach(row => {
-        html += '<tr>';
-        row.forEach(cell => { html += `<td>${cell}</td>`; });
+        html += '<tr role="row">';
+        row.forEach((cell, index) => {
+            html += `<td role="cell">
+                <span class="cell-label" aria-hidden="true">${headers[index]}</span>
+                <div class="cell-value">${cell}</div>
+            </td>`;
+        });
         html += '</tr>';
     });
     html += '</tbody></table>';
@@ -867,8 +873,10 @@ async function renderAppSettings() {
     const options = (orgs.organizations || []).map(m => `<option value="${m.organization.id}" ${m.organization.id === state.currentApp.organization_id ? 'selected' : ''}>${escapeHtml(m.organization.name)}</option>`).join('');
     document.getElementById('appTab-settings').innerHTML = `
         <div class="form-group"><label for="transferOrgId">Transfer ownership to organization</label><select id="transferOrgId">${options}</select></div>
-        <button class="btn btn-primary" onclick="transferCurrentApp()">Transfer Ownership</button>
-        <button class="btn btn-danger" style="margin-left:8px;" onclick="confirmDeleteCurrentApp()">Delete App</button>`;
+        <div class="app-actions">
+            <button class="btn btn-primary" onclick="transferCurrentApp()">Transfer Ownership</button>
+            <button class="btn btn-danger" onclick="confirmDeleteCurrentApp()">Delete App</button>
+        </div>`;
 }
 
 async function transferCurrentApp() {
