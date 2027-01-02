@@ -65,6 +65,8 @@ func (h *AuthHandler) issueCredentials(w http.ResponseWriter, r *http.Request, u
 	refresh := "sb_rt_" + random
 	newHash := hashToken(refresh)
 	switch {
+	case create && oldHash != "":
+		err = h.DB.ExchangeLegacyRefresh(r.Context(), *session, oldHash, newHash)
 	case create:
 		err = h.DB.CreateSession(r.Context(), *session, newHash)
 	case oldHash != "":
@@ -128,7 +130,7 @@ func (h *AuthHandler) rotateRefresh(w http.ResponseWriter, r *http.Request, old 
 		}
 		user := h.refreshUser(w, r, legacy.UserID, oauth)
 		if user != nil {
-			h.issueCredentials(w, r, user, nil, "legacy", "", oauth)
+			h.issueCredentials(w, r, user, nil, "legacy", oldHash, oauth)
 		}
 		return
 	}

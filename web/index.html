@@ -582,6 +582,34 @@
     </form>
 </dialog>
 
+<dialog class="modal" id="adminEmailDialog" aria-labelledby="adminEmailTitle" aria-describedby="adminEmailTarget adminEmailEffects">
+    <h3 id="adminEmailTitle">Change email</h3>
+    <form id="adminEmailForm">
+        <p class="description" id="adminEmailTarget">
+            Account ID <span id="adminEmailUserId"></span><br>
+            Current email <strong><bdi id="adminEmailCurrent"></bdi></strong>
+        </p>
+        <p class="description" id="adminEmailEffects">This marks the new address as verified immediately without sending an email. The user will be signed out of all sessions. Email sign-in codes will go to the new address. Other verification methods and roles stay the same.</p>
+        <div class="form-group">
+            <label for="adminNewEmail">New email address</label>
+            <input id="adminNewEmail" type="email" autocomplete="off" spellcheck="false" required autofocus>
+        </div>
+        <div class="form-group">
+            <label for="adminEmailPassword">Your administrator password</label>
+            <input id="adminEmailPassword" type="password" autocomplete="current-password" required>
+        </div>
+        <label class="setting-choice">
+            <input type="checkbox" id="adminConfirmVerified" required>
+            <span>I independently verified the user’s identity and confirmed that the new email address belongs to them.</span>
+        </label>
+        <p class="key-error" role="alert"></p>
+        <div class="modal-actions">
+            <button type="button" class="btn btn-outline" data-cancel>Cancel</button>
+            <button type="submit" class="btn btn-primary">Change and verify email</button>
+        </div>
+    </form>
+</dialog>
+
 <dialog class="modal" id="resetFactorDialog" aria-labelledby="resetFactorTitle">
     <h3 id="resetFactorTitle">Reset 2FA</h3>
     <form id="resetFactorForm">
@@ -804,8 +832,8 @@
         </div>
     </div>
 </dialog>
-<script src="/web/js/app.js?v=responsive-1"></script>
+<script src="/web/js/app.js?v=admin-email-1"></script>
 <script src="/web/js/account.js?v=account-security-2"></script>
-<script src="/web/js/security.js?v=account-security-2"></script>
+<script src="/web/js/security.js?v=admin-email-1"></script>
 </body>
 </html>

@@ -8,6 +8,10 @@ import (
 )
 
 func TestAccountChanges(t *testing.T) {
+	runAccountStores(t, checkAccountChanges)
+}
+
+func runAccountStores(t *testing.T, check func(*testing.T, identityTestStore, Store, func() error)) {
 	t.Run("SQLite", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "accounts.db")
 		open := func() *SqliteStore {
@@ -19,7 +23,7 @@ func TestAccountChanges(t *testing.T) {
 			return s
 		}
 		s, other := open(), open()
-		checkAccountChanges(t, s, other, func() error { return s.migrate(t.Context()) })
+		check(t, s, other, func() error { return s.migrate(t.Context()) })
 	})
 	t.Run("Postgres", func(t *testing.T) {
 		s, _, _ := postgresSchema(t)
@@ -30,7 +34,7 @@ func TestAccountChanges(t *testing.T) {
 		if err := migrate(); err != nil {
 			t.Fatal(err)
 		}
-		checkAccountChanges(t, s, s, migrate)
+		check(t, s, s, migrate)
 	})
 }
 

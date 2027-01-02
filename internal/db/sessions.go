@@ -17,15 +17,36 @@ func scanSession(row scanRow) (LoginSession, error) {
 }
 
 func createSession(ctx context.Context, s transactionStore, session LoginSession, refreshHash string) error {
+	return s.withTx(ctx, func(tx selectionTx) error {
+		return createSessionTx(ctx, tx, session, refreshHash)
+	})
+}
+
+func exchangeLegacyRefresh(ctx context.Context, s transactionStore, session LoginSession, oldHash, newHash string) error {
+	return s.withTx(ctx, func(tx selectionTx) error {
+		// Lock the user before the token, in the same order as email recovery.
+		if err := tx.row(ctx, `UPDATE users SET name=name WHERE id=$1 RETURNING id`, session.UserID).Scan(&session.UserID); err != nil {
+			return err
+		}
+		// Revocation can remove a consumed legacy token before session issuance.
+		// Claim that row and issue the session in the same transaction.
+		if err := tx.row(ctx, `DELETE FROM account_tokens WHERE user_id=$1 AND token_hash=$2
+			AND token_type='refresh' AND used_at IS NOT NULL RETURNING user_id`, session.UserID, oldHash).Scan(&session.UserID); err != nil {
+			return err
+		}
+		session.Origin = "legacy"
+		return createSessionTx(ctx, tx, session, newHash)
+	})
+}
+
+func createSessionTx(ctx context.Context, tx selectionTx, session LoginSession, refreshHash string) error {
 	if session.LastUsedAt.IsZero() {
 		session.LastUsedAt = time.Now()
 	}
-	return s.withTx(ctx, func(tx selectionTx) error {
-		return tx.exec(ctx, `INSERT INTO auth_sessions (`+sessionColumns+`,refresh_hash)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''))`,
-			session.ID, session.UserID, session.Origin, session.IPAddress, session.UserAgent,
-			session.LastUsedAt.UnixMilli(), session.ExpiresAt.UnixMilli(), refreshHash)
-	})
+	return tx.exec(ctx, `INSERT INTO auth_sessions (`+sessionColumns+`,refresh_hash)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''))`,
+		session.ID, session.UserID, session.Origin, session.IPAddress, session.UserAgent,
+		session.LastUsedAt.UnixMilli(), session.ExpiresAt.UnixMilli(), refreshHash)
 }
 
 func querySession(ctx context.Context, s transactionStore, query string, args ...any) (*LoginSession, error) {

@@ -398,6 +398,7 @@ async function loadUsers() {
                  <button class="btn btn-outline change-admin">${u.is_admin ? 'Revoke server admin' : 'Grant server admin'}</button>`,
                 `${u.email_verified ? '' : `<button class="btn btn-ghost resend-verification">Resend verification</button>
                  <button class="btn btn-ghost mark-verified">Mark verified</button>`}
+                 <button class="btn btn-ghost change-email">Change email</button>
                  <button class="btn btn-ghost reset-2fa">Reset 2FA</button>`,
             ])
         );
@@ -408,6 +409,7 @@ async function loadUsers() {
                 resend.onclick = () => resendVerification(user.id, resend);
                 row.querySelector('.mark-verified').onclick = () => confirmVerification(user);
             }
+            row.querySelector('.change-email').onclick = () => security.adminChangeEmail(user);
             row.querySelector('.reset-2fa').onclick = () => security.resetFactors(user);
             const change = row.querySelector('.change-admin');
             const reason = !user.is_admin && !user.email_verified

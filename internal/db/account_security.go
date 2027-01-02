@@ -19,6 +19,8 @@ type AccountSecurityStore interface {
 	UpdateUserPasswordIfCurrent(ctx context.Context, userID int, expectedHash, newHash string) error
 	SetUserAdminBy(ctx context.Context, actorID, userID int, isAdmin bool) error
 	ChangeUserEmail(ctx context.Context, userID int, oldEmail, passwordHash, newEmail string, expectedMFAVersion int64) error
+	ChangeUserEmailBy(ctx context.Context, change AdminEmailChange) error
+	MarkUserEmailVerifiedBy(ctx context.Context, actorID int, sessionID string, userID int, email string) error
 	CreateEmailToken(ctx context.Context, userID int, email, tokenHash, tokenType string, expiresAt time.Time) error
 	VerifyEmailWithToken(ctx context.Context, tokenHash string) error
 	ResetPasswordWithToken(ctx context.Context, tokenHash, passwordHash string) error
@@ -245,11 +247,16 @@ func resetMFA(ctx context.Context, s transactionStore, userID int, version int64
 		if err := saveMFATx(ctx, tx, userID, MFAState{Version: version}); err != nil {
 			return err
 		}
-		if err := tx.exec(ctx, "DELETE FROM auth_sessions WHERE user_id=$1", userID); err != nil {
-			return err
-		}
-		return tx.exec(ctx, "DELETE FROM account_tokens WHERE user_id=$1 AND token_type='refresh'", userID)
+		return revokeUserSessionsTx(ctx, tx, userID)
 	})
+}
+
+func revokeUserSessionsTx(ctx context.Context, tx selectionTx, userID int) error {
+	// Wait for any in-flight legacy exchange before deleting the resulting session.
+	if err := tx.exec(ctx, "DELETE FROM account_tokens WHERE user_id=$1 AND token_type='refresh'", userID); err != nil {
+		return err
+	}
+	return tx.exec(ctx, "DELETE FROM auth_sessions WHERE user_id=$1", userID)
 }
 
 func (s *SqliteStore) GetSSOUserID(ctx context.Context, issuer, subject string) (int, error) {

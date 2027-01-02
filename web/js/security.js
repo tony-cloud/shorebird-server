@@ -6,7 +6,7 @@ const security = (() => {
     const dialogs = [
         'registerOverlay', 'forcePasswordOverlay', 'changePasswordDialog', 'changeEmailDialog',
         'inviteDialog', 'confirmPrivateDialog', 'privateInviteDialog', 'acceptInviteDialog',
-        'mfaDialog', 'resetFactorDialog', 'factorDialog', 'recoveryDialog',
+        'mfaDialog', 'adminEmailDialog', 'resetFactorDialog', 'factorDialog', 'recoveryDialog',
     ].map(el);
     let view = 0;
 
@@ -248,6 +248,63 @@ const security = (() => {
     el('copyPrivateInviteBtn').onclick = () => copyValue('privateInviteUrl', 'copyInviteStatus', 'Link copied.');
     el('closePrivateInviteBtn').onclick = () => el('privateInviteDialog').close();
     el('privateInviteDialog').onclose = () => { el('privateInviteUrl').value = ''; };
+
+    function adminChangeEmail(user) {
+        const actor = state.user;
+        if (!actor?.is_admin || !user) return;
+        const { email, id } = user;
+        const dialog = el('adminEmailDialog');
+        const form = el('adminEmailForm');
+        const address = el('adminNewEmail');
+        const confirmation = el('adminConfirmVerified');
+        if (dialog.open || form.ariaBusy === 'true') return;
+        form.reset();
+        el('adminEmailCurrent').textContent = email;
+        el('adminEmailUserId').textContent = id;
+        form.oninput = event => {
+            if (event.target === address) confirmation.checked = false;
+            if (event.target === address || event.target === el('adminEmailPassword')) {
+                form.querySelector('.key-error').textContent = '';
+            }
+        };
+        onSubmit(form, async active => {
+            if (state.user !== actor || !actor.is_admin ||
+                !state.users.some(target => target.id === id && target.email === email)) {
+                throw new Error('Account details changed. Close this dialog and refresh Users.');
+            }
+            const newEmail = address.value.trim();
+            if (newEmail.toLowerCase() === email.trim().toLowerCase()) {
+                address.focus();
+                throw new Error(user.email_verified ? 'Enter a different email address.' :
+                    'To verify the current address, close this dialog and choose Mark verified.');
+            }
+            if (!confirmation.checked) throw new Error('Confirm the user’s identity and new email address.');
+            address.readOnly = confirmation.disabled = true;
+            let result;
+            try {
+                result = await api.post(`/admin/users/${id}/email`, {
+                    email, new_email: newEmail, current_password: el('adminEmailPassword').value, confirm_verified: true,
+                });
+            } finally {
+                address.readOnly = confirmation.disabled = false;
+            }
+            if (!active() || state.user !== actor) return;
+            if (!result?.email || result.email_verified !== true) {
+                throw new Error('Could not confirm the change. Refresh Users before trying again.');
+            }
+            dialog.close();
+            if (id === actor.id) {
+                logout();
+                notice(el('loginNotice'), 'Email changed and verified. Sign in again with your new address.');
+                el('loginEmail').value = result.email;
+                el('loginPassword').focus();
+            } else {
+                showToast(`Email changed to ${result.email} and verified.`, 'success');
+                loadUsers();
+            }
+        });
+        dialog.showModal();
+    }
 
     function resetFactors(user) {
         if (!state.user?.is_admin || !user) return;
@@ -666,5 +723,5 @@ const security = (() => {
         }
     }
 
-    return { openLink, verifySignIn, loadAccount, loadSmtp, resetFactors, changePassword, clear };
+    return { openLink, verifySignIn, loadAccount, loadSmtp, adminChangeEmail, resetFactors, changePassword, clear };
 })();

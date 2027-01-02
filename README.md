@@ -287,6 +287,13 @@ email address by code. The email change keeps the numeric user ID and
 active sessions. When signing in from the CLI, complete any second-factor
 prompt in the browser.
 
+If the user cannot receive a code, a verified global administrator can
+[change and verify the address without SMTP](docs/ACCOUNT_SECURITY.md#change-an-address-without-a-code)
+in **Users** > **Change email**. Independently confirm the user's identity
+and new address, then enter your own administrator password. This revokes
+the user's managed sessions and refresh tokens, including your own if you
+change your address this way.
+
 ### 6. Configure Shorebird CLI
 
 Replace `your.example` with the server hostname. Protocol 3 release and patch
@@ -387,6 +394,7 @@ is also available on the running server at `/api/v1/openapi.yaml`.
 | GET | `/api/v1/admin/users` | List users |
 | POST | `/api/v1/admin/invitations` | Email an invitation or [create a private link](docs/ACCOUNT_SECURITY.md#when-mail-cannot-reach-a-user) |
 | POST | `/api/v1/admin/users/{userId}/verify-email` | Approve verification after an independent identity check |
+| POST | `/api/v1/admin/users/{userId}/email` | Change and verify a user's email without a code and revoke their sessions |
 | POST | `/api/v1/admin/users/{userId}/resend-verification` | Resend a verification link |
 | POST | `/api/v1/admin/users/{userId}/mfa/reset` | [Reset two-step verification](docs/ACCOUNT_SECURITY.md#recover-an-account-after-losing-every-second-factor) and revoke sessions |
 | GET | `/api/v1/admin/smtp` | Read SMTP settings without the password |

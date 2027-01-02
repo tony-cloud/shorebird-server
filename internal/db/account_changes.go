@@ -90,33 +90,61 @@ func changeUserEmail(ctx context.Context, s transactionStore, userID int, oldEma
 		if !verified || email != oldEmail || hash != passwordHash || newEmail == "" {
 			return ErrAccountChanged
 		}
-		var err error
-		// Invalidate pending challenges and stale enrollment writes without replacing any factor.
-		if expectedMFAVersion == 0 {
-			err = saveMFATx(ctx, tx, userID, MFAState{})
-		} else {
-			err = tx.row(ctx, `UPDATE account_mfa SET version=version+1 WHERE user_id=$1 AND version=$2 RETURNING version`,
-				userID, expectedMFAVersion).Scan(&expectedMFAVersion)
-		}
-		if NoRow(err) || errors.Is(err, ErrMFAConflict) {
-			return ErrAccountChanged
-		}
-		if err != nil {
+		return replaceEmailTx(ctx, tx, userID, oldEmail, newEmail, expectedMFAVersion)
+	})
+}
+
+// withAccountWrite serializes claims while we check legacy spellings. SQLite
+// lower() handles only ASCII and PostgreSQL uses the database locale. Only an
+// exact match or an address containing uppercase, whitespace or non-ASCII
+// characters can collide with the canonical address.
+func checkEmailAvailableTx(ctx context.Context, tx selectionTx, email string) error {
+	legacy := `email GLOB '*[A-Z]*' OR email GLOB '*[^!-~]*'`
+	if _, pg := tx.(pgSelectionTx); pg {
+		legacy = `email COLLATE "C" ~ '[A-Z]|[^!-~]'`
+	}
+	rows, err := tx.rows(ctx, `SELECT email FROM users WHERE email=$1 OR `+legacy, email)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var stored string
+		if err := rows.Scan(&stored); err != nil {
 			return err
 		}
-		err = tx.row(ctx, `UPDATE users SET email=$1 WHERE id=$2
-			AND NOT EXISTS (SELECT 1 FROM users WHERE `+canonicalEmailSQL+`=$1) RETURNING id`, newEmail, userID).Scan(&userID)
-		if NoRow(err) {
+		if canonicalEmail(stored) == email {
 			return ErrEmailInUse
 		}
-		if err != nil {
-			return err
-		}
-		if err := tx.exec(ctx, `DELETE FROM account_tokens WHERE user_id=$1 AND token_type IN ('email_verification','password_reset')`, userID); err != nil {
-			return err
-		}
-		return tx.exec(ctx, `DELETE FROM account_invitations WHERE email IN ($1,$2)`, canonicalEmail(oldEmail), newEmail)
-	})
+	}
+	return rows.Err()
+}
+
+func replaceEmailTx(ctx context.Context, tx selectionTx, userID int, oldEmail, newEmail string, expectedMFAVersion int64) error {
+	var err error
+	// Invalidate pending challenges and stale enrollment writes without replacing any factor.
+	if expectedMFAVersion == 0 {
+		err = saveMFATx(ctx, tx, userID, MFAState{})
+	} else {
+		err = tx.row(ctx, `UPDATE account_mfa SET version=version+1 WHERE user_id=$1 AND version=$2 RETURNING version`,
+			userID, expectedMFAVersion).Scan(&expectedMFAVersion)
+	}
+	if NoRow(err) || errors.Is(err, ErrMFAConflict) {
+		return ErrAccountChanged
+	}
+	if err != nil {
+		return err
+	}
+	if err := checkEmailAvailableTx(ctx, tx, newEmail); err != nil {
+		return err
+	}
+	if err := tx.exec(ctx, `UPDATE users SET email=$1,email_verified=TRUE WHERE id=$2`, newEmail, userID); err != nil {
+		return err
+	}
+	if err := tx.exec(ctx, `DELETE FROM account_tokens WHERE user_id=$1 AND token_type IN ('email_verification','password_reset')`, userID); err != nil {
+		return err
+	}
+	return tx.exec(ctx, `DELETE FROM account_invitations WHERE email IN ($1,$2)`, canonicalEmail(oldEmail), newEmail)
 }
 
 func (s *SqliteStore) CreateEmailToken(ctx context.Context, userID int, email, tokenHash, tokenType string, expiresAt time.Time) error {

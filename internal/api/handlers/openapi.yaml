@@ -2140,8 +2140,64 @@ paths:
       parameters:
         - $ref: '#/components/parameters/UserId'
       responses:
-        '200':
+        '204':
           description: Email marked verified.
+  /api/v1/admin/users/{userId}/email:
+    post:
+      operationId: changeAdminUserEmail
+      tags: [admin]
+      description: |
+        Requires a verified global administrator's dashboard session. After
+        independently confirming the user's identity and control of the new
+        address, change and verify it without SMTP or a code. Works for pending
+        and verified accounts. Revokes the target's managed sessions and
+        refresh tokens, signing the administrator out for a self-change.
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, new_email, current_password, confirm_verified]
+              properties:
+                email:
+                  type: string
+                  description: Exact current address of the target account.
+                new_email: {type: string, format: email}
+                current_password:
+                  type: string
+                  format: password
+                  writeOnly: true
+                  description: Acting administrator's current password.
+                confirm_verified: {type: boolean, const: true}
+      responses:
+        '200':
+          description: New sign-in address verified and saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [email, email_verified]
+                properties:
+                  email: {type: string, format: email}
+                  email_verified: {type: boolean, const: true}
+        '400':
+          description: Invalid user ID, invalid request or unchanged address.
+        '401':
+          description: Authentication required.
+        '403':
+          description: Verified administrator dashboard session required or administrator password rejected.
+        '404':
+          description: User not found.
+        '409':
+          description: Current address no longer matches or new address already in use.
+        '429':
+          description: Too many failed password checks. Try again later.
+        '500':
+          description: Could not complete the email change.
   /api/v1/admin/users/{userId}/admin:
     post:
       operationId: setAdminUser

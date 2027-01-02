@@ -26,6 +26,7 @@ func registerAdminAccountRoutes(r chi.Router, admin *AdminHandler, h *AuthHandle
 	console.Post("/admin/smtp/test", h.testSMTP)
 	console.Post("/admin/invitations", h.inviteUser)
 	console.Post("/admin/users/{userId}/admin", admin.SetUserAdmin)
+	console.Post("/admin/users/{userId}/email", h.changeUserEmail)
 	console.Post("/admin/users/{userId}/verify-email", admin.VerifyUserEmail)
 	console.Post("/admin/users/{userId}/resend-verification", h.resendUserVerification)
 }
@@ -132,14 +133,16 @@ func (h *AdminHandler) VerifyUserEmail(w http.ResponseWriter, r *http.Request) {
 		Email           string `json:"email"`
 		ConfirmVerified bool   `json:"confirm_verified"`
 	}
-	if err := decodeJSON(r, &req); err != nil || !req.ConfirmVerified || req.Email != user.Email {
+	if !decodeApproval(r, map[string]any{"email": &req.Email, "confirm_verified": &req.ConfirmVerified}) ||
+		!req.ConfirmVerified || req.Email != user.Email {
 		respondError(w, http.StatusBadRequest, "Confirm the identity and email address of this user.", nil)
 		return
 	}
-	if err := h.DB.MarkUserEmailVerified(r.Context(), user.ID); err != nil {
-		respondError(w, http.StatusInternalServerError, "Could not verify the email address.", nil)
+	claims := middleware.GetClaims(r)
+	if err := h.DB.MarkUserEmailVerifiedBy(r.Context(), claims.UserID, claims.SessionID, user.ID, req.Email); err != nil {
+		adminEmailError(w, err)
 		return
 	}
-	log.Printf("event=admin_verify_email actor_id=%d target_id=%d", middleware.GetClaims(r).UserID, user.ID)
+	log.Printf("event=admin_verify_email actor_id=%d target_id=%d", claims.UserID, user.ID)
 	w.WriteHeader(http.StatusNoContent)
 }

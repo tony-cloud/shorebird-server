@@ -108,16 +108,18 @@ link. Enabling SSO-only registration blocks password registration.
 
 A global administrator must first confirm the user's identity and address
 through an independent trusted channel. A failed delivery never triggers
-an automatic exception. The server logs both of these actions in **Users**.
+an automatic exception. The server logs these actions in **Users**.
 
 - For a new user, choose **Invite user**, enter the address and choose
   **Create private link**. Confirm the address and identity check, then
   choose **Create link**. Use **Copy link** before closing the dialog.
   The link appears once and expires in one hour. Give it directly to the
   recipient in a private channel. Anyone with the link can set the password.
-- For an existing unverified account, choose **Mark verified**. Check the
+- If the pending account's address is correct, choose **Mark verified**. Check the
   target address and confirm the identity check before approving. The
   user still needs their usual sign-in method and any enrolled second factor.
+- If the address must change and the user cannot receive a code, use
+  [administrator recovery](#change-an-address-without-a-code).
 
 For API clients, a private invitation requires `delivery` set to `manual`
 and `confirm_verified` set to `true` alongside the recipient's `email` in
@@ -125,6 +127,31 @@ and `confirm_verified` set to `true` alongside the recipient's `email` in
 target's `email` and `confirm_verified: true` to
 `POST /api/v1/admin/users/{userId}/verify-email`. Both actions require a
 global administrator's dashboard session.
+
+### Change an address without a code
+
+A verified global administrator can change a pending or verified account's
+address without SMTP, including their own. First confirm the user's identity
+and control of the new address through an independent trusted channel.
+If email codes are the only second factor, make sure the user can receive
+mail at the new address or has a recovery code before proceeding.
+
+1. In **Users**, check the user ID and current address. Choose **Change email**.
+2. Enter the new address and your own administrator password. Confirm the
+   identity and address check, then choose **Change and verify email**.
+3. Have the user sign in again. The server revokes the account's managed
+   sessions and refresh tokens. Changing your own address signs you out.
+   Legacy access tokens without a server-side session remain valid until expiry.
+
+The user keeps their ID, password, roles, memberships, personal API keys,
+linked SSO identities, passkeys and recovery codes. Future email codes go
+to the new address and still require working SMTP.
+
+From a verified global administrator's dashboard session, send
+`POST /api/v1/admin/users/{userId}/email` with the account's exact current
+`email`, `new_email`, the administrator's `current_password` and
+`confirm_verified: true`. The response includes the saved `email` and
+`email_verified: true`.
 
 ## Change your sign-in details
 

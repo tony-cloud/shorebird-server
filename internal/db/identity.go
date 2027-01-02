@@ -47,6 +47,7 @@ type KeyPrincipal struct {
 
 type IdentityStore interface {
 	CreateSession(ctx context.Context, session LoginSession, refreshHash string) error
+	ExchangeLegacyRefresh(ctx context.Context, session LoginSession, oldHash, newHash string) error
 	UseSession(ctx context.Context, userID int, sid string) (*LoginSession, error)
 	FindRefreshSession(ctx context.Context, refreshHash string) (*LoginSession, error)
 	RotateSession(ctx context.Context, oldHash, newHash string, expiresAt time.Time) (*LoginSession, error)
@@ -66,6 +67,14 @@ func (s *SqliteStore) CreateSession(ctx context.Context, session LoginSession, r
 
 func (s *PgStore) CreateSession(ctx context.Context, session LoginSession, refreshHash string) error {
 	return createSession(ctx, s, session, refreshHash)
+}
+
+func (s *SqliteStore) ExchangeLegacyRefresh(ctx context.Context, session LoginSession, oldHash, newHash string) error {
+	return exchangeLegacyRefresh(ctx, s, session, oldHash, newHash)
+}
+
+func (s *PgStore) ExchangeLegacyRefresh(ctx context.Context, session LoginSession, oldHash, newHash string) error {
+	return exchangeLegacyRefresh(ctx, s, session, oldHash, newHash)
 }
 
 func (s *SqliteStore) UseSession(ctx context.Context, userID int, sid string) (*LoginSession, error) {
