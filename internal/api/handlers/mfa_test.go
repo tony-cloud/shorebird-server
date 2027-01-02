@@ -291,6 +291,9 @@ func TestMFACLIAndSSOCompletion(t *testing.T) {
 func TestMFARegistrationAndVerification(t *testing.T) {
 	f, mail := mfaFixture(t)
 	settings := identityDecode[map[string]bool](t, identityRequest(t, f, "GET", "/auth/public-settings", "", "", 200))
+	if !settings["bootstrap_empty_only"] {
+		t.Fatal("missing empty-database bootstrap capability")
+	}
 	if settings["registration_enabled"] || settings["sso_registration_enabled"] {
 		t.Fatal("registration defaults must be off")
 	}

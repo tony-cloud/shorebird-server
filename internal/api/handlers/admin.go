@@ -1,6 +1,10 @@
 package handlers
 
 import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
 	"net/http"
 	"strconv"
 
@@ -141,10 +145,7 @@ func (h *AdminHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
 
 	users, err := h.DB.ListAllUsers(r.Context())
 	if err != nil {
-		respondJSON(w, http.StatusOK, map[string]interface{}{
-			"message": "Admin endpoints available",
-			"users":   []interface{}{},
-		})
+		respondError(w, http.StatusInternalServerError, "Could not load users.", nil)
 		return
 	}
 
@@ -181,26 +182,40 @@ func (h *AdminHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AdminHandler) SetUserAdmin(w http.ResponseWriter, r *http.Request) {
-	if !h.requireAdmin(w, r) {
-		return
-	}
+	actorID := middleware.GetClaims(r).UserID
 	userID, err := strconv.Atoi(chi.URLParam(r, "userId"))
-	if err != nil {
+	if err != nil || userID <= 0 {
 		respondError(w, http.StatusBadRequest, "Invalid user ID", nil)
 		return
 	}
-	var req struct {
-		IsAdmin bool `json:"is_admin"`
-	}
-	if err := decodeJSON(r, &req); err != nil {
-		respondError(w, http.StatusBadRequest, "Invalid request body", nil)
+	// Accept exactly one boolean. An omitted, null or duplicate flag must never revoke access.
+	decoder := json.NewDecoder(r.Body)
+	open, err := decoder.Token()
+	field, fieldErr := decoder.Token()
+	value, valueErr := decoder.Token()
+	isAdmin, ok := value.(bool)
+	end, endErr := decoder.Token()
+	if err != nil || open != json.Delim('{') || fieldErr != nil || field != "is_admin" ||
+		valueErr != nil || !ok || endErr != nil || end != json.Delim('}') || decoder.Decode(new(any)) != io.EOF {
+		respondError(w, http.StatusBadRequest, "Set is_admin to true or false.", nil)
 		return
 	}
-	if err := h.DB.SetUserAdmin(r.Context(), userID, req.IsAdmin); err != nil {
+	err = h.DB.SetUserAdminBy(r.Context(), actorID, userID, isAdmin)
+	switch {
+	case db.NoRow(err):
+		respondError(w, http.StatusNotFound, "User not found.", nil)
+	case errors.Is(err, db.ErrNotAdmin):
+		respondError(w, http.StatusForbidden, "Server administrator access required.", nil)
+	case errors.Is(err, db.ErrUnverifiedAdmin):
+		respondError(w, http.StatusConflict, "Verify this user's email before granting server administrator access.", nil)
+	case errors.Is(err, db.ErrLastAdmin):
+		respondError(w, http.StatusConflict, "Grant another verified user server administrator access first.", nil)
+	case err != nil:
 		respondError(w, http.StatusInternalServerError, "Failed to update admin status", nil)
-		return
+	default:
+		log.Printf("event=server_admin_change actor_id=%d target_id=%d is_admin=%t", actorID, userID, isAdmin)
+		w.WriteHeader(http.StatusNoContent)
 	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *AdminHandler) GetSettings(w http.ResponseWriter, r *http.Request) {
@@ -255,7 +270,7 @@ func (h *AdminHandler) requireAdmin(w http.ResponseWriter, r *http.Request) bool
 		return false
 	}
 	user, err := h.DB.GetUserByID(r.Context(), claims.UserID)
-	if err != nil || !user.IsAdmin {
+	if err != nil || !user.IsAdmin || !user.EmailVerified {
 		respondError(w, http.StatusForbidden, "Admin access required", nil)
 		return false
 	}

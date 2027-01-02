@@ -48,9 +48,7 @@ func (s *SqliteStore) Close() { s.db.Close() }
 
 // --- Users ---
 func (s *SqliteStore) CreateUser(ctx context.Context, email, name, passwordHash string) (int, error) {
-	var id int
-	err := s.db.QueryRowContext(ctx, createUserSQL, canonicalEmail(email), name, passwordHash).Scan(&id)
-	return id, err
+	return createUser(ctx, s, email, name, passwordHash)
 }
 
 func (s *SqliteStore) EnsureDefaultAdmin(ctx context.Context, email, name, passwordHash string) (bool, error) {
@@ -89,8 +87,7 @@ func (s *SqliteStore) ListAllUsers(ctx context.Context) ([]UserListRow, error) {
 	return result, nil
 }
 func (s *SqliteStore) UpdateUserPassword(ctx context.Context, userID int, passwordHash string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?`, passwordHash, userID)
-	return err
+	return updateUserPassword(ctx, s, userID, passwordHash, nil)
 }
 func (s *SqliteStore) ClearMustChangePassword(ctx context.Context, userID int) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE users SET must_change_password = 0 WHERE id = ?`, userID)
@@ -101,8 +98,7 @@ func (s *SqliteStore) MarkUserEmailVerified(ctx context.Context, userID int) err
 	return err
 }
 func (s *SqliteStore) SetUserAdmin(ctx context.Context, userID int, isAdmin bool) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE users SET is_admin = ? WHERE id = ?`, isAdmin, userID)
-	return err
+	return setUserAdmin(ctx, s, nil, userID, isAdmin)
 }
 
 // --- Organizations ---
@@ -671,7 +667,6 @@ func (s *SqliteStore) migrate(ctx context.Context) error {
 	alter := []string{
 		`ALTER TABLE releases ADD COLUMN selection_protocol INTEGER NOT NULL DEFAULT 1 CHECK(selection_protocol IN (1,2,3))`,
 		`ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1`,
-		`ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE users ADD COLUMN auth_provider TEXT NOT NULL DEFAULT 'password'`,
 		`ALTER TABLE patch_artifacts ADD COLUMN offline_expires_at TEXT`,
@@ -684,6 +679,18 @@ func (s *SqliteStore) migrate(ctx context.Context) error {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			return err
 		}
+	}
+	// Only a schema that predates the admin flag needs an initial administrator.
+	if err := s.withTx(ctx, func(tx selectionTx) error {
+		if err := tx.exec(ctx, `ALTER TABLE users ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0`); err != nil {
+			if strings.Contains(err.Error(), "duplicate column") {
+				return nil
+			}
+			return err
+		}
+		return tx.exec(ctx, `UPDATE users SET is_admin=1 WHERE id=(SELECT MIN(id) FROM users WHERE email_verified)`)
+	}); err != nil {
+		return err
 	}
 	_, err = s.db.ExecContext(ctx, `
 		CREATE TABLE IF NOT EXISTS release_namespace_reservations(app_id TEXT NOT NULL,version TEXT NOT NULL,selection_protocol INTEGER NOT NULL CHECK(selection_protocol IN (1,2,3)),PRIMARY KEY(app_id,version));
@@ -699,7 +706,6 @@ func (s *SqliteStore) migrate(ctx context.Context) error {
 
  CREATE UNIQUE INDEX IF NOT EXISTS idx_patch_events_event_id ON patch_events (app_id, client_id, event_id) WHERE event_id IS NOT NULL;
 		UPDATE users SET email_verified = 1 WHERE email_verified IS NULL;
-		UPDATE users SET is_admin = 1 WHERE id = (SELECT MIN(id) FROM users) AND NOT EXISTS (SELECT 1 FROM users WHERE is_admin = 1);
 		INSERT OR IGNORE INTO settings (key, value) VALUES
 			('registration_enabled', 'false'),
 			('sso_registration_enabled', 'false'),

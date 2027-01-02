@@ -69,9 +69,6 @@ func TestAccountRequiresPasswordChange(t *testing.T) {
 	f := newAPIFixture(t)
 	ctx := context.Background()
 	const email = "bootstrap@example.test"
-	if _, err := f.db.EnsureDefaultAdmin(ctx, email, "Bootstrap", "unused"); err != nil {
-		t.Fatal(err)
-	}
 	user, err := f.db.GetUserByEmail(ctx, email)
 	if err != nil {
 		t.Fatal(err)

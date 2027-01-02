@@ -16,6 +16,13 @@ func (s *SqliteStore) migrateAccountSecurity(ctx context.Context) error {
 }
 
 type AccountSecurityStore interface {
+	UpdateUserPasswordIfCurrent(ctx context.Context, userID int, expectedHash, newHash string) error
+	SetUserAdminBy(ctx context.Context, actorID, userID int, isAdmin bool) error
+	ChangeUserEmail(ctx context.Context, userID int, oldEmail, passwordHash, newEmail string, expectedMFAVersion int64) error
+	CreateEmailToken(ctx context.Context, userID int, email, tokenHash, tokenType string, expiresAt time.Time) error
+	VerifyEmailWithToken(ctx context.Context, tokenHash string) error
+	ResetPasswordWithToken(ctx context.Context, tokenHash, passwordHash string) error
+	LinkSSOUserByEmail(ctx context.Context, issuer, subject string, userID int, email string) error
 	CreateInvitation(ctx context.Context, email, tokenHash string, invitedBy int, expiresAt time.Time) error
 	RevokeInvitation(ctx context.Context, tokenHash string) error
 	AcceptInvitation(ctx context.Context, tokenHash, name, passwordHash string) (string, error)
@@ -39,17 +46,22 @@ func canonicalEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 
+// Both engines trim only ASCII spaces by default. Include the Unicode
+// White_Space characters that strings.TrimSpace removes from legacy addresses.
+const emailWhitespace = " \t\n\v\f\r\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+const canonicalEmailSQL = "lower(trim(email,'" + emailWhitespace + "'))"
+
 // New accounts use canonical addresses so the users.email constraint also covers concurrent inserts.
 // Legacy accounts retain their spelling. Only an exact match can disambiguate older duplicates.
 const createUserSQL = `INSERT INTO users (email,name,password_hash,email_verified,is_admin)
 	SELECT $1,$2,$3,FALSE,NOT EXISTS (SELECT 1 FROM users)
-	WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(trim(email))=$1)
+	WHERE NOT EXISTS (SELECT 1 FROM users WHERE ` + canonicalEmailSQL + `=$1)
 	RETURNING id`
 
 const getUserByEmailSQL = `SELECT id,email,name,password_hash,email_verified,is_admin,must_change_password,auth_provider,created_at
 	FROM users WHERE id=COALESCE(
 		(SELECT id FROM users WHERE email=$1),
-		(SELECT MIN(id) FROM users WHERE lower(trim(email))=$2 HAVING COUNT(*)=1)
+		(SELECT MIN(id) FROM users WHERE ` + canonicalEmailSQL + `=$2 HAVING COUNT(*)=1)
 	)`
 
 func scanUserByEmail(row scanRow) (*UserRow, error) {
@@ -61,12 +73,20 @@ func scanUserByEmail(row scanRow) (*UserRow, error) {
 	return &u, nil
 }
 
+func createUser(ctx context.Context, s transactionStore, email, name, passwordHash string) (int, error) {
+	var id int
+	err := withAccountWrite(ctx, s, func(tx selectionTx) error {
+		return tx.row(ctx, createUserSQL, canonicalEmail(email), name, passwordHash).Scan(&id)
+	})
+	return id, err
+}
+
 func ensureDefaultAdmin(ctx context.Context, s transactionStore, email, name, passwordHash string) (bool, error) {
 	var created bool
-	err := s.withTx(ctx, func(tx selectionTx) error {
+	err := withAccountWrite(ctx, s, func(tx selectionTx) error {
 		var id int
 		err := tx.row(ctx, `INSERT INTO users (email,name,password_hash,email_verified,is_admin,must_change_password,auth_provider)
-			SELECT $1,$2,$3,TRUE,TRUE,TRUE,'password' WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(trim(email))=$1)
+			SELECT $1,$2,$3,TRUE,TRUE,TRUE,'password' WHERE NOT EXISTS (SELECT 1 FROM users)
 			ON CONFLICT (email) DO NOTHING RETURNING id`, canonicalEmail(email), name, passwordHash).Scan(&id)
 		if NoRow(err) {
 			return nil
@@ -100,9 +120,9 @@ func (s *PgStore) CreateInvitation(ctx context.Context, email, tokenHash string,
 
 func createInvitation(ctx context.Context, s transactionStore, email, tokenHash string, invitedBy int, expiresAt time.Time) error {
 	email = canonicalEmail(email)
-	return s.withTx(ctx, func(tx selectionTx) error {
+	return withAccountWrite(ctx, s, func(tx selectionTx) error {
 		return tx.row(ctx, `INSERT INTO account_invitations (email,token_hash,invited_by,expires_ms)
-			SELECT $1,$2,$3,$4 WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(trim(email))=$1)
+			SELECT $1,$2,$3,$4 WHERE NOT EXISTS (SELECT 1 FROM users WHERE `+canonicalEmailSQL+`=$1)
 				AND EXISTS (SELECT 1 FROM users WHERE id=$3 AND is_admin)
 			ON CONFLICT (email) DO UPDATE SET token_hash=excluded.token_hash,
 				invited_by=excluded.invited_by, expires_ms=excluded.expires_ms
@@ -134,7 +154,7 @@ func (s *PgStore) AcceptInvitation(ctx context.Context, tokenHash, name, passwor
 
 func acceptInvitation(ctx context.Context, s transactionStore, tokenHash, name, passwordHash string) (string, error) {
 	var email string
-	err := s.withTx(ctx, func(tx selectionTx) error {
+	err := withAccountWrite(ctx, s, func(tx selectionTx) error {
 		if err := tx.row(ctx, `DELETE FROM account_invitations WHERE token_hash=$1 AND expires_ms>$2
 			RETURNING email`, tokenHash, time.Now().UnixMilli()).Scan(&email); err != nil {
 			return err
@@ -142,7 +162,7 @@ func acceptInvitation(ctx context.Context, s transactionStore, tokenHash, name, 
 		// An account may have been created while the invitation was in transit.
 		var userID int
 		if err := tx.row(ctx, `INSERT INTO users (email,name,password_hash,email_verified,is_admin)
-			SELECT $1,$2,$3,TRUE,FALSE WHERE NOT EXISTS (SELECT 1 FROM users WHERE lower(trim(email))=$1)
+			SELECT $1,$2,$3,TRUE,FALSE WHERE NOT EXISTS (SELECT 1 FROM users WHERE `+canonicalEmailSQL+`=$1)
 			ON CONFLICT (email) DO NOTHING RETURNING id`, email, name, passwordHash).Scan(&userID); err != nil {
 			return err
 		}
@@ -250,15 +270,29 @@ func getSSOUserID(ctx context.Context, s transactionStore, issuer, subject strin
 }
 
 func (s *SqliteStore) LinkSSOUser(ctx context.Context, issuer, subject string, userID int) error {
-	return linkSSOUser(ctx, s, issuer, subject, userID)
+	return linkSSOUser(ctx, s, issuer, subject, userID, nil)
 }
 
 func (s *PgStore) LinkSSOUser(ctx context.Context, issuer, subject string, userID int) error {
-	return linkSSOUser(ctx, s, issuer, subject, userID)
+	return linkSSOUser(ctx, s, issuer, subject, userID, nil)
 }
 
-func linkSSOUser(ctx context.Context, s transactionStore, issuer, subject string, userID int) error {
+func (s *SqliteStore) LinkSSOUserByEmail(ctx context.Context, issuer, subject string, userID int, email string) error {
+	return linkSSOUser(ctx, s, issuer, subject, userID, &email)
+}
+
+func (s *PgStore) LinkSSOUserByEmail(ctx context.Context, issuer, subject string, userID int, email string) error {
+	return linkSSOUser(ctx, s, issuer, subject, userID, &email)
+}
+
+func linkSSOUser(ctx context.Context, s transactionStore, issuer, subject string, userID int, email *string) error {
 	return s.withTx(ctx, func(tx selectionTx) error {
+		if email != nil {
+			if err := tx.row(ctx, `UPDATE users SET name=name WHERE id=$1 AND email=$2 AND email_verified RETURNING id`,
+				userID, *email).Scan(&userID); err != nil {
+				return err
+			}
+		}
 		if err := tx.exec(ctx, `INSERT INTO account_sso_links (issuer,subject,user_id)
 			VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, issuer, subject, userID); err != nil {
 			return err

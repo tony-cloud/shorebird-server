@@ -52,15 +52,15 @@ func newAPIFixtureForStore(t *testing.T, store db.Store, databasePath string) *a
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := store.EnsureDefaultAdmin(ctx, "bootstrap@example.test", "Bootstrap", hash); err != nil {
+		t.Fatal(err)
+	}
 	createUser := func(email string) (int, string) {
 		id, err := store.CreateUser(ctx, email, email, hash)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err = store.MarkUserEmailVerified(ctx, id); err != nil {
-			t.Fatal(err)
-		}
-		if err = store.SetUserAdmin(ctx, id, false); err != nil {
 			t.Fatal(err)
 		}
 		token, err := service.GenerateToken(id, email)

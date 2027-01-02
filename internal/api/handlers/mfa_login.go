@@ -39,15 +39,25 @@ func (h *AuthHandler) loginLock(userID int) *sync.RWMutex {
 }
 
 func (h *AuthHandler) beginSignIn(w http.ResponseWriter, r *http.Request, user *db.UserRow, target loginTarget) {
-	if !user.EmailVerified {
-		respondError(w, http.StatusForbidden, "Email verification required", strPtr("Verify your email address before signing in."))
-		return
-	}
 	lock := h.loginLock(user.ID)
 	lock.RLock()
 	defer lock.RUnlock()
 	state, ok := h.loadFactors(w, r, user.ID)
 	if !ok {
+		return
+	}
+	current, err := h.DB.GetUserByID(r.Context(), user.ID)
+	if err != nil {
+		sessionFailure(w)
+		return
+	}
+	if current.Email != user.Email || current.PasswordHash != user.PasswordHash {
+		respondError(w, http.StatusUnauthorized, "Account settings changed. Sign in again.", nil)
+		return
+	}
+	user = current
+	if !user.EmailVerified {
+		respondError(w, http.StatusForbidden, "Email verification required", strPtr("Verify your email address before signing in."))
 		return
 	}
 	if !state.enabled() {
@@ -69,7 +79,7 @@ func (h *AuthHandler) beginSignIn(w http.ResponseWriter, r *http.Request, user *
 
 func (h *AuthHandler) completeSignIn(w http.ResponseWriter, r *http.Request, user *db.UserRow, target loginTarget, version int64) {
 	if target.subject != "" {
-		if err := h.DB.LinkSSOUser(r.Context(), target.issuer, target.subject, user.ID); err != nil {
+		if err := h.DB.LinkSSOUserByEmail(r.Context(), target.issuer, target.subject, user.ID, user.Email); err != nil {
 			respondError(w, http.StatusForbidden, "Could not link this SSO account.", nil)
 			return
 		}
@@ -170,7 +180,7 @@ func (h *AuthHandler) SSOCallback(w http.ResponseWriter, r *http.Request) {
 		sessionFailure(w)
 		return
 	}
-	if !profile.EmailVerified {
+	if profile.Email == "" || !profile.EmailVerified {
 		respondError(w, http.StatusForbidden, "Verify your email with the SSO provider before linking your account.", nil)
 		return
 	}
@@ -212,7 +222,8 @@ func (h *AuthHandler) createSSOUser(w http.ResponseWriter, r *http.Request, prof
 		respondError(w, http.StatusInternalServerError, "Could not create the organization.", nil)
 		return
 	}
-	if h.sendVerificationEmail(r, id, profile.Email) != nil {
+	user, err := h.DB.GetUserByID(r.Context(), id)
+	if err != nil || h.sendVerificationEmail(r, id, user.Email) != nil {
 		respondError(w, http.StatusBadGateway, "Could not send verification email. Request another link before signing in.", nil)
 		return
 	}

@@ -306,9 +306,6 @@ func TestIdentityPasswordAndEmailPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	const bootstrap = "bootstrap@example.test"
-	if _, err := f.db.EnsureDefaultAdmin(t.Context(), bootstrap, "bootstrap", hash); err != nil {
-		t.Fatal(err)
-	}
 	login := identityLogin(t, f, bootstrap)
 	if !login.MustChangePassword {
 		t.Fatal("bootstrap login did not require password change")

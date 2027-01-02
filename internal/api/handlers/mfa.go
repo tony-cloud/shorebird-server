@@ -119,6 +119,7 @@ func (h *AuthHandler) methods(r *http.Request, state *factors) []string {
 }
 
 type mfaRequest struct {
+	Email           *string         `json:"email,omitempty"`
 	Challenge       string          `json:"challenge"`
 	Method          string          `json:"method"`
 	Code            string          `json:"code"`
@@ -150,11 +151,9 @@ func (h *AuthHandler) loginFactor(w http.ResponseWriter, r *http.Request, op str
 	}
 	consume := false
 	defer func() { h.challenges.release(req.Challenge, c, consume) }()
-	if op == "verify" {
-		lock := h.loginLock(c.userID)
-		lock.RLock()
-		defer lock.RUnlock()
-	}
+	lock := h.loginLock(c.userID)
+	lock.RLock()
+	defer lock.RUnlock()
 	user, err := h.DB.GetUserByID(r.Context(), c.userID)
 	if err != nil {
 		sessionFailure(w)
@@ -218,7 +217,8 @@ func (h *AuthHandler) loginFactor(w http.ResponseWriter, r *http.Request, op str
 }
 
 func (h *AuthHandler) factorSettings(w http.ResponseWriter, r *http.Request) {
-	state, ok := h.loadFactors(w, r, middleware.GetClaims(r).UserID)
+	claims := middleware.GetClaims(r)
+	state, ok := h.loadFactors(w, r, claims.UserID)
 	if !ok {
 		return
 	}
@@ -226,7 +226,7 @@ func (h *AuthHandler) factorSettings(w http.ResponseWriter, r *http.Request) {
 	for _, p := range state.keys {
 		keys = append(keys, map[string]string{"id": p.id(), "name": p.Name})
 	}
-	respondJSON(w, http.StatusOK, map[string]any{"email_enabled": state.EmailEnabled, "passkeys": keys,
+	respondJSON(w, http.StatusOK, map[string]any{"email": claims.Email, "email_enabled": state.EmailEnabled, "passkeys": keys,
 		"recovery_codes_remaining": len(state.recovery), "passkey_available": h.relyingParty() != nil, "email_available": h.Mailer.Configured(r.Context())})
 }
 
@@ -236,36 +236,36 @@ func (h *AuthHandler) manageFactor(w http.ResponseWriter, r *http.Request, op st
 		return
 	}
 	claims := middleware.GetClaims(r)
+	lock := h.loginLock(claims.UserID)
+	lock.Lock()
+	defer lock.Unlock()
+	// Password resets also advance the MFA version. Read it first so a reset
+	// during the password check makes the subsequent factor write conflict.
+	state, ok := h.loadFactors(w, r, claims.UserID)
+	if !ok {
+		return
+	}
 	user, err := h.DB.GetUserByID(r.Context(), claims.UserID)
 	if err != nil {
 		sessionFailure(w)
 		return
 	}
-	if !h.verifyCurrentPassword(w, user, req.CurrentPassword) {
-		return
-	}
-	state, ok := h.loadFactors(w, r, user.ID)
-	if !ok {
+	if !h.verifyCurrentPasswordLocked(w, user, req.CurrentPassword) {
 		return
 	}
 	result := map[string]any{}
 	switch op {
 	case "email/begin":
+		if req.Email != nil && *req.Email != user.Email {
+			respondError(w, http.StatusConflict, "Your email changed. Review your account and start again.", nil)
+			return
+		}
 		if state.EmailEnabled {
 			respondError(w, http.StatusConflict, "Email verification is already enabled.", nil)
 			return
 		}
 		c := newChallenge(user, state.Version, enrollEmail, claims.SessionID)
-		id := h.challenges.add(w, c)
-		if id == "" {
-			return
-		}
-		c.mu.Lock()
-		sent := h.sendOTP(w, r, id, c)
-		h.challenges.release(id, c, !sent)
-		if sent {
-			respondJSON(w, http.StatusOK, map[string]string{"challenge": id})
-		}
+		h.startEmailChallenge(w, r, c)
 		return
 	case "passkeys/begin":
 		rp := h.relyingParty()
@@ -319,6 +319,9 @@ func (h *AuthHandler) finishEnrollment(w http.ResponseWriter, r *http.Request, i
 	}
 	consume := false
 	defer func() { h.challenges.release(req.Challenge, c, consume) }()
+	lock := h.loginLock(claims.UserID)
+	lock.Lock()
+	defer lock.Unlock()
 	user, err := h.DB.GetUserByID(r.Context(), claims.UserID)
 	if err != nil {
 		sessionFailure(w)

@@ -14,6 +14,46 @@ import (
 	"github.com/shorebird-server/internal/db"
 )
 
+type changedAddressStore struct{ db.Store }
+
+func (changedAddressStore) GetUserByID(_ context.Context, uid int) (*db.UserRow, error) {
+	return &db.UserRow{ID: uid, Email: "new@example.test", EmailVerified: true}, nil
+}
+
+func (changedAddressStore) UseSession(_ context.Context, uid int, sid string) (*db.LoginSession, error) {
+	return &db.LoginSession{ID: sid, UserID: uid, Origin: sid}, nil
+}
+
+func TestHumanClaimsUseCurrentEmail(t *testing.T) {
+	service := auth.NewService("test", time.Hour)
+	handler := AuthMiddleware(service, changedAddressStore{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		claims := GetClaims(r)
+		if claims.UserID != 42 || claims.Email != "new@example.test" {
+			t.Fatal("request identity retained the token's former mailbox")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for _, sid := range []string{"", "console", "cli"} {
+		var token string
+		var err error
+		if sid == "" {
+			token, err = service.GenerateToken(42, "former@example.test")
+		} else {
+			token, err = service.GenerateSessionToken(42, "former@example.test", sid)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("session %q returned %d", sid, rec.Code)
+		}
+	}
+}
+
 type actionsTestStore struct {
 	db.Store
 	calls          int

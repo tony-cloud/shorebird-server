@@ -106,6 +106,15 @@ func TestLegacySQLiteAccountSecurity(t *testing.T) {
 	if u, err := store.GetUserByID(ctx, id); err != nil || u.EmailVerified || u.IsAdmin {
 		t.Fatalf("user inserted with legacy defaults: %+v, %v", u, err)
 	}
+	if _, err := store.db.ExecContext(ctx, "UPDATE users SET is_admin=0"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := store.GetUserByID(ctx, 1); err != nil || u.IsAdmin {
+		t.Fatalf("restart promoted an existing user: %+v, %v", u, err)
+	}
 }
 
 func checkAccountEmails(t *testing.T, s identityTestStore, adminID int) {
@@ -121,12 +130,12 @@ func checkAccountEmails(t *testing.T, s identityTestStore, adminID int) {
 	// Older deployments could store accounts whose addresses differ only by case.
 	if err := s.withTx(ctx, func(tx selectionTx) error {
 		return tx.exec(ctx, `INSERT INTO users (email,name,password_hash) VALUES
-			('Legacy@Example.test','Legacy','existing'),
-			('DUP@example.test','First','one'),('Dup@EXAMPLE.test','Second','two')`)
+			('Legacy@Example.test','Legacy','existing'),($1,'Whitespace','padded'),
+			('DUP@example.test','First','one'),('Dup@EXAMPLE.test','Second','two')`, "\tPadded@Example.test\u00a0")
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, address := range []string{"legacy@example.test", "dup@example.test"} {
+	for _, address := range []string{"legacy@example.test", "dup@example.test", "padded@example.test"} {
 		if _, err := s.CreateUser(ctx, address, "Duplicate", "new"); err == nil {
 			t.Fatalf("created duplicate user for %s", address)
 		}
@@ -139,6 +148,7 @@ func checkAccountEmails(t *testing.T, s identityTestStore, adminID int) {
 	}
 	for address, password := range map[string]string{
 		"  LEGACY@example.test ": "existing",
+		"padded@example.test":    "padded",
 		"DUP@example.test":       "one",
 		"Dup@EXAMPLE.test":       "two",
 	} {

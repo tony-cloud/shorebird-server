@@ -35,7 +35,10 @@ and file storage are auto-created under the `data/` directory.
 
 Open **http://localhost:8080/dashboard** and sign in with the bootstrap
 account. Follow the [account security guide](docs/ACCOUNT_SECURITY.md) to
-change the initial password, test SMTP and invite users.
+change the initial password, test SMTP and invite users. Bootstrap runs
+only when the users table is empty. Restarting after an email change
+does not recreate the original administrator. Check the guide before
+rolling back to an older binary that bootstraps by email.
 
 ### Native Linux install (systemd, self-updating)
 
@@ -278,8 +281,11 @@ Original patch objects remain private as described above.
 
 Public password and SSO registration default to off, including on upgrade.
 See [account security](docs/ACCOUNT_SECURITY.md) for SMTP, invitations,
-email verification, passkeys, email codes and recovery. Complete any
-second-factor prompt in the browser when signing in from the CLI.
+email verification, passkeys, email codes and recovery. In **Account** >
+**Sign-in details**, users can change their password or confirm a new
+email address by code. The email change keeps the numeric user ID and
+active sessions. When signing in from the CLI, complete any second-factor
+prompt in the browser.
 
 ### 6. Configure Shorebird CLI
 
@@ -338,6 +344,8 @@ is also available on the running server at `/api/v1/openapi.yaml`.
 |--------|------|-------------|
 | GET | `/api/v1/users/me` | Get current user |
 | PATCH | `/api/v1/users/me/password` | Change current user's password |
+| POST | `/api/v1/users/me/email/begin` | Check current password and send a code to the new address |
+| POST | `/api/v1/users/me/email/finish` | Verify the code and change the sign-in address |
 | POST | `/api/v1/users` | Create user |
 | GET | `/api/v1/apps` | List apps |
 | GET | `/api/v1/apps/{appId}` | Fetch one visible app |
@@ -384,7 +392,7 @@ is also available on the running server at `/api/v1/openapi.yaml`.
 | GET | `/api/v1/admin/smtp` | Read SMTP settings without the password |
 | PUT | `/api/v1/admin/smtp` | Save encrypted SMTP settings |
 | POST | `/api/v1/admin/smtp/test` | Send a test email |
-| POST | `/api/v1/admin/users/{userId}/admin` | Grant or revoke global admin |
+| POST | `/api/v1/admin/users/{userId}/admin` | [Manage server administrators](docs/ACCOUNT_SECURITY.md#manage-server-administrators) by numeric user ID |
 | GET | `/api/v1/admin/settings` | Get registration and SSO settings |
 | PUT | `/api/v1/admin/settings` | Update registration and SSO settings |
 

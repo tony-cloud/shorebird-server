@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -160,7 +161,7 @@ func (h *UserHandler) UpdateNotificationPreferences(w http.ResponseWriter, r *ht
 }
 
 // UpdatePassword handles PATCH /api/v1/users/me/password
-func (h *UserHandler) UpdatePassword(w http.ResponseWriter, r *http.Request) {
+func (h *AuthHandler) UpdatePassword(w http.ResponseWriter, r *http.Request) {
 	claims := middleware.GetClaims(r)
 	if claims == nil {
 		respondError(w, http.StatusUnauthorized, "Unauthorized", nil)
@@ -170,17 +171,19 @@ func (h *UserHandler) UpdatePassword(w http.ResponseWriter, r *http.Request) {
 		CurrentPassword string `json:"current_password"`
 		NewPassword     string `json:"new_password"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
-		respondError(w, http.StatusBadRequest, "Invalid request body", nil)
+	if !decodeStrict(r, w, &req) || len(req.NewPassword) < 6 || len(req.NewPassword) > 72 {
+		respondError(w, http.StatusBadRequest, "Enter a new password of 6 to 72 bytes.", nil)
 		return
 	}
+	lock := h.loginLock(claims.UserID)
+	lock.Lock()
+	defer lock.Unlock()
 	user, err := h.DB.GetUserByID(r.Context(), claims.UserID)
 	if err != nil {
 		respondError(w, http.StatusNotFound, "User not found", nil)
 		return
 	}
-	if !user.MustChangePassword && auth.CheckPassword(user.PasswordHash, req.CurrentPassword) != nil {
-		respondError(w, http.StatusUnauthorized, "Current password is incorrect", nil)
+	if !user.MustChangePassword && !h.verifyCurrentPasswordLocked(w, user, req.CurrentPassword) {
 		return
 	}
 	hash, err := auth.HashPassword(req.NewPassword)
@@ -188,7 +191,10 @@ func (h *UserHandler) UpdatePassword(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusInternalServerError, "Failed to hash password", nil)
 		return
 	}
-	if err := h.DB.UpdateUserPassword(r.Context(), user.ID, hash); err != nil {
+	if err := h.DB.UpdateUserPasswordIfCurrent(r.Context(), user.ID, user.PasswordHash, hash); errors.Is(err, db.ErrAccountChanged) {
+		respondError(w, http.StatusConflict, "Your password changed. Enter your current password and try again.", nil)
+		return
+	} else if err != nil {
 		respondError(w, http.StatusInternalServerError, "Failed to update password", nil)
 		return
 	}
@@ -210,7 +216,7 @@ func (h *UserHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Registration already created the account during sign-in.
-	user, err := h.DB.GetUserByEmail(r.Context(), claims.Email)
+	user, err := h.DB.GetUserByID(r.Context(), claims.UserID)
 	if err != nil {
 		respondError(w, http.StatusNotFound, "User not found", nil)
 		return

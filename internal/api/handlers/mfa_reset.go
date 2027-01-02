@@ -13,14 +13,18 @@ import (
 )
 
 func (h *AuthHandler) verifyCurrentPassword(w http.ResponseWriter, user *db.UserRow, password string) bool {
+	lock := h.loginLock(user.ID)
+	lock.Lock()
+	defer lock.Unlock()
+	return h.verifyCurrentPasswordLocked(w, user, password)
+}
+
+// Hold loginLock across the password check and any dependent change.
+func (h *AuthHandler) verifyCurrentPasswordLocked(w http.ResponseWriter, user *db.UserRow, password string) bool {
 	if !user.EmailVerified || password == "" {
 		respondError(w, http.StatusForbidden, "Enter your current password.", nil)
 		return false
 	}
-	// Count concurrent failures before accepting another password check for this user.
-	lock := h.loginLock(user.ID)
-	lock.Lock()
-	defer lock.Unlock()
 	if !h.reauth.allow(user.ID) {
 		respondError(w, http.StatusTooManyRequests, "Too many failed verifications. Try again later.", nil)
 		return false
@@ -54,6 +58,9 @@ func (h *AuthHandler) resetMFA(w http.ResponseWriter, r *http.Request) {
 	if !h.verifyCurrentPassword(w, admin, req.CurrentPassword) {
 		return
 	}
+	lock := h.loginLock(id)
+	lock.Lock()
+	defer lock.Unlock()
 	target, err := h.DB.GetUserByID(r.Context(), id)
 	if db.NoRow(err) {
 		respondError(w, http.StatusNotFound, "User not found.", nil)
@@ -67,9 +74,6 @@ func (h *AuthHandler) resetMFA(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "The email does not match this account.", nil)
 		return
 	}
-	lock := h.loginLock(id)
-	lock.Lock()
-	defer lock.Unlock()
 	state, err := h.DB.GetMFA(r.Context(), id)
 	if err != nil {
 		sessionFailure(w)
@@ -97,5 +101,6 @@ func (s *challengeStore) invalidateUser(userID int) {
 			delete(s.pending, id)
 		}
 	}
-	delete(s.lastSent, userID)
+	delete(s.lastSent, mailBucket{userID: userID})
+	delete(s.lastSent, mailBucket{userID: userID, changing: true})
 }

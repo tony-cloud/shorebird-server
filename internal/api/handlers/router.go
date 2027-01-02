@@ -157,7 +157,10 @@ func NewRouterWithOptions(authService *authpkg.Service, database db.Store, store
 			r.Get("/users/me/notification_preferences", userHandler.GetNotificationPreferences)
 			r.Patch("/users/me/notification_preferences", userHandler.UpdateNotificationPreferences)
 			r.Post("/users/me/billing/portal", userHandler.BillingUnavailable)
-			r.Patch("/users/me/password", userHandler.UpdatePassword)
+			r.Patch("/users/me/password", authHandler.UpdatePassword)
+			console := r.With(requireLogin, requireConsoleLogin)
+			console.Post("/users/me/email/begin", authHandler.beginEmailChange)
+			console.Post("/users/me/email/finish", authHandler.finishEmailChange)
 			r.Post("/users", userHandler.CreateUser)
 
 			// Organizations
@@ -253,7 +256,6 @@ func NewRouterWithOptions(authService *authpkg.Service, database db.Store, store
 
 			// Admin: user listing
 			r.Get("/admin/users", adminHandler.ListUsers)
-			r.Post("/admin/users/{userId}/admin", adminHandler.SetUserAdmin)
 			r.Get("/admin/settings", adminHandler.GetSettings)
 			r.Put("/admin/settings", adminHandler.UpdateSettings)
 

@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -72,7 +73,9 @@ func (a testAuthenticator) credential(t *testing.T, create bool, challenge, orig
 }
 
 func TestMFAPasskeyCeremonies(t *testing.T) {
-	f, _ := mfaFixture(t)
+	f := newAPIFixture(t)
+	f.server = httptest.NewServer(NewRouter(f.auth, f.db, f.objects, nil, "http://localhost:8080", PatchDeliveryConfig{}))
+	t.Cleanup(f.server.Close)
 	console := identityLogin(t, f, "owner@example.test").Token
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -90,6 +93,7 @@ func TestMFAPasskeyCeremonies(t *testing.T) {
 		}
 	}
 	begin := identityDecode[options](t, identityRequest(t, f, "POST", mfaAccount+"/passkeys/begin", console, ownerPassword, 200))
+	other := identityDecode[options](t, identityRequest(t, f, "POST", mfaAccount+"/passkeys/begin", console, ownerPassword, 200))
 	if begin.PublicKey.RP.ID != "localhost" || begin.PublicKey.AuthenticatorSelection.UserVerification != "required" {
 		t.Fatal("unexpected creation policy")
 	}
@@ -104,6 +108,8 @@ func TestMFAPasskeyCeremonies(t *testing.T) {
 		t.Fatal("first passkey did not create recovery codes")
 	}
 	mfaJSON(t, f, mfaAccount+"/passkeys/finish", console, finish, 400)
+	stale := mfaRequest{Challenge: other.Challenge, Name: "Second setup", Credential: a.credential(t, true, other.PublicKey.Challenge, origin, true, 1)}
+	mfaJSON(t, f, mfaAccount+"/passkeys/finish", console, stale, 409)
 	status := identityRequest(t, f, "GET", mfaAccount, console, "", 200)
 	if !strings.Contains(string(status), "Laptop") || strings.Contains(string(status), "credential") || strings.Contains(string(status), "publicKey") {
 		t.Fatal("expected passkey metadata only")

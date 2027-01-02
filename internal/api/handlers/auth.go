@@ -166,7 +166,14 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 				respondError(w, http.StatusBadRequest, "Invalid or expired authorization code", strPtr("Request a new code from /auth/login"))
 				return
 			}
-			user, err := h.DB.GetUserByEmail(r.Context(), entry.email)
+			lock := h.loginLock(entry.userID)
+			lock.RLock()
+			defer lock.RUnlock()
+			user, err := h.DB.GetUserByID(r.Context(), entry.userID)
+			if db.NoRow(err) {
+				respondError(w, http.StatusBadRequest, "Account settings changed. Restart CLI sign-in.", nil)
+				return
+			}
 			if err != nil {
 				respondError(w, http.StatusInternalServerError, "User not found", nil)
 				return
@@ -175,14 +182,11 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 				respondError(w, http.StatusForbidden, "Email verification required", strPtr("Verify your email address before signing in."))
 				return
 			}
-			lock := h.loginLock(user.ID)
-			lock.RLock()
-			defer lock.RUnlock()
 			state, ok := h.loadFactors(w, r, user.ID)
 			if !ok {
 				return
 			}
-			if entry.version != state.Version || entry.userID != user.ID || entry.passwordBinding != hashToken(user.PasswordHash) {
+			if entry.version != state.Version || entry.userID != user.ID || entry.email != user.Email || entry.passwordBinding != hashToken(user.PasswordHash) {
 				respondError(w, http.StatusBadRequest, "Account settings changed. Restart CLI sign-in.", nil)
 				return
 			}
@@ -287,6 +291,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 
 func (h *AuthHandler) PublicSettings(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, map[string]interface{}{
+		"bootstrap_empty_only":     true,
 		"registration_enabled":     h.boolSetting(r, "registration_enabled", false),
 		"sso_registration_enabled": h.boolSetting(r, "sso_registration_enabled", false),
 		"sso_only_registration":    h.boolSetting(r, "sso_only_registration", false),
@@ -326,12 +331,10 @@ func (h *AuthHandler) VerifyEmail(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "Missing token", nil)
 		return
 	}
-	row, err := h.DB.ConsumeAccountToken(r.Context(), hashToken(token), "email_verification")
-	if err != nil {
+	if err := h.DB.VerifyEmailWithToken(r.Context(), hashToken(token)); db.NoRow(err) {
 		respondError(w, http.StatusBadRequest, "Invalid or expired verification token", nil)
 		return
-	}
-	if err := h.DB.MarkUserEmailVerified(r.Context(), row.UserID); err != nil {
+	} else if err != nil {
 		respondError(w, http.StatusInternalServerError, "Failed to verify email", nil)
 		return
 	}
@@ -353,7 +356,7 @@ func (h *AuthHandler) RequestPasswordReset(w http.ResponseWriter, r *http.Reques
 	}
 	if user, err := h.DB.GetUserByEmail(r.Context(), req.Email); err == nil {
 		token := generateURLToken()
-		if err := h.DB.CreateAccountToken(r.Context(), user.ID, hashToken(token), "password_reset", time.Now().Add(time.Hour)); err == nil {
+		if err := h.DB.CreateEmailToken(r.Context(), user.ID, user.Email, hashToken(token), "password_reset", time.Now().Add(time.Hour)); err == nil {
 			resetURL := fmt.Sprintf("%s/auth/password-reset?token=%s", h.publicBaseURL(r), url.QueryEscape(token))
 			_ = h.Mailer.SendContext(r.Context(), user.Email, "Reset your Shorebird password", "Use this link to reset your password:\n\n"+resetURL+"\n\nThis link expires in 1 hour.")
 		}
@@ -370,9 +373,8 @@ func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusBadRequest, "Invalid request body", nil)
 		return
 	}
-	row, err := h.DB.ConsumeAccountToken(r.Context(), hashToken(req.Token), "password_reset")
-	if err != nil {
-		respondError(w, http.StatusBadRequest, "Invalid or expired reset token", nil)
+	if req.Token == "" || len(req.Password) < 6 || len(req.Password) > 72 {
+		respondError(w, http.StatusBadRequest, "Use a valid reset link and a password of 6 to 72 bytes.", nil)
 		return
 	}
 	hash, err := auth.HashPassword(req.Password)
@@ -380,26 +382,87 @@ func (h *AuthHandler) ResetPassword(w http.ResponseWriter, r *http.Request) {
 		respondError(w, http.StatusInternalServerError, "Failed to hash password", nil)
 		return
 	}
-	if err := h.DB.UpdateUserPassword(r.Context(), row.UserID, hash); err != nil {
+	if err := h.DB.ResetPasswordWithToken(r.Context(), hashToken(req.Token), hash); db.NoRow(err) {
+		respondError(w, http.StatusBadRequest, "Invalid or expired reset token", nil)
+		return
+	} else if err != nil {
 		respondError(w, http.StatusInternalServerError, "Failed to update password", nil)
 		return
 	}
 	respondJSON(w, http.StatusOK, map[string]string{"message": "Password updated"})
 }
 
+const passwordToggleScript = `<script>
+for (const button of document.querySelectorAll('button[aria-controls]')) {
+  const field = document.getElementById(button.getAttribute('aria-controls'));
+  button.addEventListener('click', () => {
+    const show = field.type === 'password';
+    field.type = show ? 'text' : 'password';
+    button.textContent = show ? 'Hide' : 'Show';
+    button.setAttribute('aria-label', button.textContent + ' ' + field.labels[0].textContent.toLowerCase());
+  });
+}
+</script>`
+
+const passwordFieldStyle = `.password-field{display:flex;align-items:center;gap:8px}.password-field input{min-width:0;flex:1}.password-field button{padding:10px 12px;background:#ecfeff;color:#155e75;border:1px solid #a5f3fc;border-radius:8px;font-weight:600;cursor:pointer}`
+
 func (h *AuthHandler) PasswordResetPage(w http.ResponseWriter, r *http.Request) {
 	token := r.URL.Query().Get("token")
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprintf(w, `<!DOCTYPE html>
-<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Reset Password</title>
-<style>*{box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f8fafc;display:flex;align-items:center;justify-content:center;min-height:100vh}.card{background:white;border:1px solid #e2e8f0;border-radius:8px;padding:32px;width:100%%;max-width:420px}label{display:block;font-size:13px;font-weight:600;color:#64748b;margin:14px 0 5px}input{width:100%%;padding:10px;border:1px solid #e2e8f0;border-radius:8px}button{margin-top:18px;width:100%%;padding:12px;border:0;border-radius:8px;background:#0891b2;color:white;font-weight:600}.msg{font-size:14px;margin-top:14px}</style></head>
-<body><div class="card"><h2>Reset Password</h2><form id="f"><input type="hidden" id="token" value="%s"><label for="password">New password</label><input type="password" id="password" minlength="6" required><button type="submit">Update password</button><div class="msg" id="msg"></div></form></div>
-<script>document.getElementById('f').addEventListener('submit',async e=>{e.preventDefault();const res=await fetch('/auth/password-reset',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:document.getElementById('token').value,password:document.getElementById('password').value})});const data=await res.json().catch(()=>({message:'Password updated'}));document.getElementById('msg').textContent=res.ok?'Password updated. You can sign in now.':(data.message||'Failed to update password');});</script></body></html>`, html.EscapeString(token))
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Reset password</title>
+<style>*{box-sizing:border-box}body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f8fafc;display:flex;align-items:center;justify-content:center;min-height:100vh}.card{background:white;border:1px solid #e2e8f0;border-radius:16px;padding:32px;width:100%%;max-width:420px}label{display:block;font-size:13px;font-weight:600;color:#475569;margin:14px 0 5px}input{width:100%%;padding:10px;border:1px solid #cbd5e1;border-radius:8px;font-size:14px}button[type=submit]{margin-top:18px;width:100%%;padding:12px;border:0;border-radius:8px;background:#0e7490;color:white;font-weight:600;cursor:pointer}.msg{font-size:14px;margin-top:14px}#mismatch{color:#b91c1c}%s</style></head>
+<body><div class="card"><h2>Reset password</h2>
+<form id="reset"><input type="hidden" id="token" value="%s">
+<label for="password">New password</label>
+<div class="password-field"><input type="password" id="password" autocomplete="new-password" minlength="6" required><button type="button" aria-controls="password" aria-label="Show new password">Show</button></div>
+<label for="confirm">Confirm new password</label>
+<div class="password-field"><input type="password" id="confirm" autocomplete="new-password" aria-describedby="mismatch" required><button type="button" aria-controls="confirm" aria-label="Show confirm new password">Show</button></div>
+<div class="msg" id="mismatch" role="alert"></div>
+<button type="submit">Update password</button></form><div class="msg" id="msg" role="status"></div></div>
+%s
+<script>
+const form = document.getElementById('reset');
+const password = document.getElementById('password');
+const confirmation = document.getElementById('confirm');
+const msg = document.getElementById('msg');
+const submit = form.querySelector('button[type=submit]');
+function matches() {
+  const mismatch = confirmation.value !== '' && password.value !== confirmation.value;
+  document.getElementById('mismatch').textContent = mismatch ? 'Passwords do not match.' : '';
+  confirmation.setAttribute('aria-invalid', String(mismatch));
+  return password.value === confirmation.value;
+}
+form.addEventListener('input', matches);
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!matches()) { confirmation.focus(); return; }
+  submit.disabled = true;
+  msg.textContent = '';
+  try {
+    const res = await fetch('/auth/password-reset', {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({token:document.getElementById('token').value, password:password.value})});
+    if (res.ok) {
+      form.reset();
+      form.hidden = true;
+      msg.textContent = 'Password updated. You can sign in now.';
+    } else {
+      const data = await res.json().catch(() => ({}));
+      msg.textContent = data.message || 'Could not update the password. Try again.';
+    }
+  } catch {
+    msg.textContent = 'Could not reach the server. Try again.';
+  } finally {
+    submit.disabled = false;
+  }
+});
+</script></body></html>`, passwordFieldStyle, html.EscapeString(token), passwordToggleScript)
 }
 
 func (h *AuthHandler) sendVerificationEmail(r *http.Request, userID int, userEmail string) error {
 	token := generateURLToken()
-	if err := h.DB.CreateAccountToken(r.Context(), userID, hashToken(token), "email_verification", time.Now().Add(24*time.Hour)); err != nil {
+	if err := h.DB.CreateEmailToken(r.Context(), userID, userEmail, hashToken(token), "email_verification", time.Now().Add(24*time.Hour)); err != nil {
 		return err
 	}
 	verifyURL := fmt.Sprintf("%s/dashboard#verify=%s", h.publicBaseURL(r), url.QueryEscape(token))
@@ -518,9 +581,6 @@ func (h *AuthHandler) exchangeCasdoorProfile(r *http.Request, code string, setti
 	if profile.Name == "" {
 		profile.Name = profile.Email
 	}
-	if profile.Email == "" {
-		return nil, fmt.Errorf("SSO profile missing email")
-	}
 	return profile, nil
 }
 
@@ -556,21 +616,23 @@ func serveLoginHTML(w http.ResponseWriter, continueURL, errorMsg string, ssoEnab
   .btn:hover{background:#0e7490}
   .btn.secondary{display:block;text-align:center;text-decoration:none;margin-top:12px;background:#111827}
   .btn.secondary:hover{background:#1f2937}
+  %s
   .error{background:#fef2f2;color:#ef4444;padding:10px 14px;border-radius:8px;margin-bottom:16px;font-size:13px}
 </style>
 </head>
 <body>
 <div class="card">
-  <h1>🐦 Shorebird</h1>
+  <h1>Shorebird</h1>
   <p class="st">Self-Hosted · Sign in to continue</p>
   %s
   <form method="POST" action="">
     <div class="fg"><label for="email">Email</label><input type="email" id="email" name="email" placeholder="you@example.com" required autofocus></div>
-    <div class="fg"><label for="password">Password</label><input type="password" id="password" name="password" placeholder="Enter password" required></div>
+    <div class="fg"><label for="password">Password</label><div class="password-field"><input type="password" id="password" name="password" autocomplete="current-password" placeholder="Enter password" required><button type="button" aria-controls="password" aria-label="Show password">Show</button></div></div>
     <button type="submit" class="btn">Sign In</button>
   </form>
   %s
 </div>
+%s
 </body>
-</html>`, errorHTML, ssoHTML)
+</html>`, passwordFieldStyle, errorHTML, ssoHTML, passwordToggleScript)
 }

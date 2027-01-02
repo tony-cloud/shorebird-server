@@ -17,6 +17,7 @@ const (
 	signIn            = "sign-in"
 	enrollEmail       = "enroll-email"
 	enrollPasskey     = "enroll-passkey"
+	changeEmail       = "change-email"
 	ssoState          = "sso"
 	challengeLifetime = 5 * time.Minute
 	maxChallenges     = 4096
@@ -28,6 +29,7 @@ type pendingChallenge struct {
 	intent, sessionID      string
 	userID                 int
 	email, passwordBinding string
+	newEmail               string
 	version                int64
 	expires                time.Time
 	attempts               int
@@ -39,7 +41,13 @@ type pendingChallenge struct {
 type challengeStore struct {
 	mu       sync.Mutex
 	pending  map[string]*pendingChallenge
-	lastSent map[int]time.Time
+	lastSent map[mailBucket]time.Time
+}
+
+// A code for a proposed address must not block sign-in at the verified address.
+type mailBucket struct {
+	userID   int
+	changing bool
 }
 
 func (s *challengeStore) add(w http.ResponseWriter, c *pendingChallenge) string {
@@ -92,22 +100,22 @@ func (s *challengeStore) release(id string, c *pendingChallenge, consume bool) {
 	s.mu.Unlock()
 }
 
-func (s *challengeStore) allowMail(userID int) bool {
+func (s *challengeStore) allowMail(key mailBucket) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
 	if s.lastSent == nil {
-		s.lastSent = make(map[int]time.Time)
+		s.lastSent = make(map[mailBucket]time.Time)
 	}
 	for uid, sent := range s.lastSent {
 		if now.Sub(sent) >= time.Minute {
 			delete(s.lastSent, uid)
 		}
 	}
-	if _, ok := s.lastSent[userID]; ok || len(s.lastSent) >= maxChallenges {
+	if _, ok := s.lastSent[key]; ok || len(s.lastSent) >= maxChallenges {
 		return false
 	}
-	s.lastSent[userID] = now
+	s.lastSent[key] = now
 	return true
 }
 
@@ -121,12 +129,32 @@ func (c *pendingChallenge) matches(user *db.UserRow, state *factors) bool {
 		c.passwordBinding == hashToken(user.PasswordHash) && state.Version == c.version
 }
 
+func (c *pendingChallenge) destination() string {
+	if c.intent == changeEmail {
+		return c.newEmail
+	}
+	return c.email
+}
+
+func (h *AuthHandler) startEmailChallenge(w http.ResponseWriter, r *http.Request, c *pendingChallenge) {
+	id := h.challenges.add(w, c)
+	if id == "" {
+		return
+	}
+	c.mu.Lock()
+	sent := h.sendOTP(w, r, id, c)
+	h.challenges.release(id, c, !sent)
+	if sent {
+		respondJSON(w, http.StatusOK, map[string]string{"challenge": id, "email": c.destination()})
+	}
+}
+
 func (h *AuthHandler) sendOTP(w http.ResponseWriter, r *http.Request, id string, c *pendingChallenge) bool {
 	if !h.Mailer.Configured(r.Context()) {
 		respondError(w, http.StatusServiceUnavailable, "Email delivery is unavailable. Contact the administrator.", nil)
 		return false
 	}
-	if !h.challenges.allowMail(c.userID) {
+	if !h.challenges.allowMail(mailBucket{userID: c.userID, changing: c.intent == changeEmail}) {
 		respondError(w, http.StatusTooManyRequests, "Wait one minute before requesting another code.", nil)
 		return false
 	}
@@ -137,7 +165,7 @@ func (h *AuthHandler) sendOTP(w http.ResponseWriter, r *http.Request, id string,
 	}
 	code := fmt.Sprintf("%06d", n)
 	c.otpHash = ""
-	if h.Mailer.SendContext(r.Context(), c.email, "Your Shorebird verification code",
+	if h.Mailer.SendContext(r.Context(), c.destination(), "Your Shorebird verification code",
 		"Your verification code is "+code+". It expires when this request expires, within 5 minutes. Do not share this code.") != nil {
 		respondError(w, http.StatusBadGateway, "Could not send the verification code. Try again later.", nil)
 		return false

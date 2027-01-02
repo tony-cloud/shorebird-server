@@ -25,6 +25,7 @@ func registerAdminAccountRoutes(r chi.Router, admin *AdminHandler, h *AuthHandle
 	console.Put("/admin/smtp", h.updateSMTP)
 	console.Post("/admin/smtp/test", h.testSMTP)
 	console.Post("/admin/invitations", h.inviteUser)
+	console.Post("/admin/users/{userId}/admin", admin.SetUserAdmin)
 	console.Post("/admin/users/{userId}/verify-email", admin.VerifyUserEmail)
 	console.Post("/admin/users/{userId}/resend-verification", h.resendUserVerification)
 }

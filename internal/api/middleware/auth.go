@@ -90,9 +90,8 @@ func AuthMiddlewareWithGitHubActions(authService *auth.Service, store db.Store, 
 			}
 			readProfile := r.Method == http.MethodGet && r.URL.Path == "/api/v1/users/me"
 			changePassword := r.Method == http.MethodPatch && r.URL.Path == "/api/v1/users/me/password"
-			if keyHash != "" {
-				claims.Email = user.Email
-			}
+			// The token can outlive a verified email change.
+			claims.Email = user.Email
 			if changePassword && claims.PresentedAsKey {
 				http.Error(w, `{"message":"Sign in to change your password"}`, http.StatusForbidden)
 				return

@@ -63,9 +63,7 @@ func (db *PgStore) query(ctx context.Context, sql string, args ...interface{}) (
 
 // CreateUser creates a new user and returns the ID.
 func (db *PgStore) CreateUser(ctx context.Context, email, name, passwordHash string) (int, error) {
-	var id int
-	err := db.queryRow(ctx, createUserSQL, canonicalEmail(email), name, passwordHash).Scan(&id)
-	return id, err
+	return createUser(ctx, db, email, name, passwordHash)
 }
 
 func (db *PgStore) EnsureDefaultAdmin(ctx context.Context, email, name, passwordHash string) (bool, error) {
@@ -90,8 +88,7 @@ func (db *PgStore) GetUserByID(ctx context.Context, id int) (*UserRow, error) {
 }
 
 func (db *PgStore) UpdateUserPassword(ctx context.Context, userID int, passwordHash string) error {
-	_, err := db.exec(ctx, `UPDATE users SET password_hash = $1, must_change_password = false WHERE id = $2`, passwordHash, userID)
-	return err
+	return updateUserPassword(ctx, db, userID, passwordHash, nil)
 }
 
 func (db *PgStore) ClearMustChangePassword(ctx context.Context, userID int) error {
@@ -105,8 +102,7 @@ func (db *PgStore) MarkUserEmailVerified(ctx context.Context, userID int) error 
 }
 
 func (db *PgStore) SetUserAdmin(ctx context.Context, userID int, isAdmin bool) error {
-	_, err := db.exec(ctx, `UPDATE users SET is_admin = $1 WHERE id = $2`, isAdmin, userID)
-	return err
+	return setUserAdmin(ctx, db, nil, userID, isAdmin)
 }
 
 // --- Organization queries ---

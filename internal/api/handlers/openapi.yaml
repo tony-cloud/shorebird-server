@@ -522,15 +522,101 @@ paths:
           application/json:
             schema:
               type: object
-              required: [current_password, new_password]
+              additionalProperties: false
+              required: [new_password]
               properties:
                 current_password:
                   type: string
+                  description: Required unless the server mandates a password change at sign-in.
                 new_password:
                   type: string
+                  description: Must contain 6 to 72 bytes when encoded as UTF-8.
       responses:
         '204':
           description: Password updated.
+        '400':
+          description: Invalid request or password length.
+        '403':
+          description: Current password rejected.
+        '429':
+          description: Too many password attempts.
+  /api/v1/users/me/email/begin:
+    post:
+      operationId: beginEmailChange
+      tags: [auth]
+      description: |
+        Requires a dashboard login and a verified account. The server checks
+        the current password and sends a six-digit code to the new address
+        through SMTP. The current sign-in address stays in use until confirmation.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, current_password]
+              properties:
+                email: {type: string, format: email}
+                current_password: {type: string, format: password}
+      responses:
+        '200':
+          description: Use the challenge and emailed code to finish within five minutes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [challenge, email]
+                properties:
+                  challenge: {type: string}
+                  email: {type: string, format: email}
+        '400':
+          description: Invalid request, invalid address or same address as before.
+        '403':
+          description: Current password rejected or dashboard login required.
+        '409':
+          description: Address already in use.
+        '429':
+          description: Too many attempts. Wait before requesting another code.
+        '502':
+          description: Could not send the code.
+        '503':
+          description: Email delivery unavailable.
+  /api/v1/users/me/email/finish:
+    post:
+      operationId: finishEmailChange
+      tags: [auth]
+      description: |
+        Use the same dashboard session that requested the code. The user ID and
+        active sessions stay unchanged. Pending two-step verification challenges
+        become invalid.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [challenge, code]
+              properties:
+                challenge: {type: string}
+                code: {type: string, pattern: '^[0-9]{6}$'}
+      responses:
+        '200':
+          description: New sign-in address verified and saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [email]
+                properties:
+                  email: {type: string, format: email}
+        '400':
+          description: Invalid request, incorrect code or expired challenge.
+        '403':
+          description: Dashboard login required.
+        '409':
+          description: Address already in use or account changed. Start again.
   /api/v1/users:
     post:
       operationId: createUser
@@ -2060,11 +2146,30 @@ paths:
     post:
       operationId: setAdminUser
       tags: [admin]
+      description: Requires a server administrator's dashboard login. Organization roles are unaffected.
       parameters:
         - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [is_admin]
+              additionalProperties: false
+              properties:
+                is_admin: {type: boolean}
       responses:
-        '200':
-          description: Admin flag updated.
+        '204':
+          description: Server administrator access updated.
+        '400':
+          description: Invalid user ID or request body.
+        '403':
+          description: Server administrator dashboard login required.
+        '404':
+          description: User not found.
+        '409':
+          description: Cannot grant access to an unverified account or revoke the last verified administrator.
   /api/v1/admin/settings:
     get:
       operationId: getAdminSettings
@@ -2617,8 +2722,16 @@ components:
       properties:
         id:
           type: integer
+          description: Stable user ID across changes to the sign-in address.
         email:
           type: string
+        email_verified:
+          type: boolean
+        is_admin:
+          type: boolean
+          description: Server administrator access, independent of organization roles.
+        must_change_password:
+          type: boolean
         name:
           type: string
     PublicUser:

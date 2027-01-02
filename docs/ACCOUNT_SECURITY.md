@@ -10,12 +10,20 @@ access to the dashboard restricted until you finish setup.
 
 Set `SERVER_BASE_URL` to the public HTTPS origin before sending account
 links. HTTP invitation links work only on loopback. Open `/dashboard` at
-the configured origin, sign in with the initial password, set a new one
-when prompted and sign in again.
-The server creates a verified global administrator if the configured email
-is absent. Changing the bootstrap password in the environment leaves an
-existing account's password unchanged. Keep the configured email stable to
-avoid creating another administrator on restart.
+the configured origin and sign in with the initial password. Enter the new
+password twice and choose **Update password** to continue.
+
+The server creates a verified global administrator only when the `users`
+table is empty. Changing the bootstrap settings cannot reset an existing
+password or add another administrator. If you change the administrator's
+email in the dashboard, restarting the server leaves the account at its
+new address.
+
+Before rolling back to an older server, check its bootstrap behavior.
+Older versions may recreate the original administrator with the initial
+password if no user has the address in `DEFAULT_ADMIN_EMAIL`.
+For those versions, set the variable to the current address of an existing
+administrator before starting the older binary.
 
 ## Configure outgoing email
 
@@ -71,13 +79,14 @@ invitation-only service.
 
 In **Users**, choose **Invite user**, enter the address and choose
 **Send invitation**. The recipient opens the single-use link within 24
-hours and chooses a name and password. Accepting the invitation verifies
-that mailbox. Sending a replacement invitation invalidates the earlier
-link. Grant access to existing organizations separately.
+hours, chooses a name and enters the password twice. Accepting the
+invitation verifies that mailbox. Sending a replacement invitation
+invalidates the earlier link. Grant access to existing organizations separately.
 
 ### Verify registered users
 
-If you allow public password registration, users must open their verification
+If you allow public password registration, users enter their password
+twice during registration. They must open their verification
 link within 24 hours before signing in. For an unverified account, resend
 the email with **Users** > **Resend verification**. Allow the dashboard
 and `POST /auth/email/confirm` through the proxy for the link to work.
@@ -110,11 +119,51 @@ target's `email` and `confirm_verified: true` to
 `POST /api/v1/admin/users/{userId}/verify-email`. Both actions require a
 global administrator's dashboard session.
 
+## Change your sign-in details
+
+Open **Account** > **Sign-in details** to see your numeric **User ID**,
+email address and verification status. Use the ID to identify the account
+even if its address changes.
+
+- Choose **Change password**, enter your current password and type the new
+  password twice. Choose **Change password** to save it.
+- Choose **Change email**, enter the new address and your current password,
+  then choose **Send code**. Enter the six-digit code sent to the new
+  address within five minutes and choose **Verify and change email**.
+  Your old address stays in use until you confirm the code. If the button
+  is unavailable, ask an administrator to configure [SMTP](#configure-outgoing-email).
+
+After confirmation, use the new address to sign in. The server marks it
+verified and sends future email codes there. It also tries to notify the
+old address. A failed notice leaves the change in place.
+Your user ID, roles, enrolled
+factors and active sessions stay the same. The change invalidates pending
+two-step verification challenges. Restart any sign-in or enrollment in progress.
+
+## Manage server administrators
+
+In **Users**, find the verified account and choose **Grant server admin**.
+Check the email and numeric user ID before confirming. This grants access
+across the server, including SMTP settings and account recovery. Organization
+roles are separate.
+
+Choose **Revoke server admin** to remove that access. The server requires
+at least one verified administrator to remain. Before handing over access,
+have the new administrator sign in and check that they can open **Users**.
+
 ## Protect an existing account
 
 Open **Account** > **Two-step verification** in a signed-in browser. Choose
-**Add passkey** or **Enable email codes**. Changes require the current
-password. SSO users without a local password need to set one through password
+**Add passkey** or **Enable email codes**. Enter your current password,
+check the address shown and tick the box to confirm enrollment.
+
+- For a passkey, give it a name, choose **Create passkey** and approve
+  the prompt on your device.
+- For email codes, choose **Send code**, enter the six-digit code sent
+  to your account address and choose **Verify and enable**. This requires
+  [working SMTP](#configure-outgoing-email).
+
+SSO users without a local password need to set one through password
 reset first, which requires access to the reset routes.
 
 Save the ten recovery codes shown on first enrollment in a password manager.
