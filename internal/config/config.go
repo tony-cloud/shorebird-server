@@ -22,11 +22,12 @@ type Config struct {
 
 // ServerConfig holds HTTP server configuration.
 type ServerConfig struct {
-	Host         string
-	Port         string
-	BaseURL      string // public-facing URL, used for download links
-	ReadTimeout  time.Duration
-	WriteTimeout time.Duration
+	TrustedProxyIP string
+	Host           string
+	Port           string
+	BaseURL        string // public-facing URL, used for download links
+	ReadTimeout    time.Duration
+	WriteTimeout   time.Duration
 }
 
 // DBConfig holds database configuration.
@@ -135,11 +136,12 @@ func Load() *Config {
 
 	return &Config{
 		Server: ServerConfig{
-			Host:         envOrDefault("SERVER_HOST", "0.0.0.0"),
-			Port:         port,
-			BaseURL:      baseURL,
-			ReadTimeout:  15 * time.Second,
-			WriteTimeout: 30 * time.Second,
+			TrustedProxyIP: os.Getenv("SERVER_TRUSTED_PROXY_IP"),
+			Host:           envOrDefault("SERVER_HOST", "0.0.0.0"),
+			Port:           port,
+			BaseURL:        baseURL,
+			ReadTimeout:    15 * time.Second,
+			WriteTimeout:   30 * time.Second,
 		},
 		DB: DBConfig{
 			Driver:      envOrDefault("DB_DRIVER", "sqlite"),

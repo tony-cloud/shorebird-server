@@ -14,6 +14,7 @@ type pathOnlyLogFormatter struct {
 
 func (f *pathOnlyLogFormatter) NewLogEntry(r *http.Request) chimw.LogEntry {
 	safeRequest := *r
+	safeRequest.RemoteAddr = clientIPForRecords(r, r.RemoteAddr)
 	safeURL := *r.URL
 	safeURL.RawQuery = ""
 	safeURL.ForceQuery = false

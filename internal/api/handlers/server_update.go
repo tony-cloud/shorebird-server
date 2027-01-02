@@ -74,6 +74,7 @@ func (h *ServerUpdateHandler) record(r *http.Request, user *db.UserRow, action, 
 	}
 	event := updater.AuditEvent{Action: action, Result: result, Auth: auth, RemoteAddr: host, Details: details}
 	if user != nil {
+		event.RemoteAddr = clientIPForRecords(r, host)
 		event.ActorID, event.ActorEmail = user.ID, user.Email
 	}
 	h.Auditor.Record(event)

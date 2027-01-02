@@ -26,7 +26,7 @@ func newLoginSession(r *http.Request, userID int, origin string, expires time.Ti
 	ua := r.UserAgent()
 	ua = strings.ToValidUTF8(ua[:min(len(ua), 512)], "")
 	return db.LoginSession{
-		ID: uuid.NewString(), UserID: userID, Origin: origin, IPAddress: ip, UserAgent: ua,
+		ID: uuid.NewString(), UserID: userID, Origin: origin, IPAddress: clientIPForRecords(r, ip), UserAgent: ua,
 		LastUsedAt: time.Now().UTC(), ExpiresAt: expires,
 	}
 }

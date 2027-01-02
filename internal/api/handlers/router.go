@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"log"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 
@@ -23,9 +24,10 @@ var openAPISpec []byte
 
 // RouterOptions are optional router components.
 type RouterOptions struct {
-	GitHubActions *authpkg.GitHubActionsVerifier
-	V3            *V3Config
-	Signing       SigningConfig
+	TrustedProxyIP netip.Addr
+	GitHubActions  *authpkg.GitHubActionsVerifier
+	V3             *V3Config
+	Signing        SigningConfig
 	// ServerUpdate adds the administrator self-update API (nil: not mounted).
 	ServerUpdate *ServerUpdateHandler
 }
@@ -42,6 +44,9 @@ func NewRouter(authService *authpkg.Service, database db.Store, store storage.St
 // NewRouterWithOptions creates the HTTP router with all API routes.
 func NewRouterWithOptions(authService *authpkg.Service, database db.Store, store storage.Store, mailer *email.Mailer, baseURL string, patchDelivery PatchDeliveryConfig, opts RouterOptions) *chi.Mux {
 	r := chi.NewRouter()
+	if opts.TrustedProxyIP.IsValid() {
+		r.Use(recordClientIP(opts.TrustedProxyIP))
+	}
 	r.Use(pathOnlyRequestLogger(log.New(os.Stdout, "", log.LstdFlags)))
 	r.Use(chimw.Recoverer)
 

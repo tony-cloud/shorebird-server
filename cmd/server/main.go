@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
@@ -63,6 +64,14 @@ type coreEnv struct {
 // caller then decides between exiting and maintenance.
 func runCore(ctx context.Context, env *coreEnv) (exitCode int, fail *startupFailure) {
 	cfg := env.cfg
+	var trustedProxyIP netip.Addr
+	if cfg.Server.TrustedProxyIP != "" {
+		addr, err := netip.ParseAddr(cfg.Server.TrustedProxyIP)
+		if err != nil || addr.Zone() != "" || addr.Unmap().IsUnspecified() {
+			return 0, operatorFailure("TRUSTED_PROXY_IP_INVALID", "config", "Set SERVER_TRUSTED_PROXY_IP to one specific proxy IP address or leave it empty", nil)
+		}
+		trustedProxyIP = addr.Unmap()
+	}
 	var actions *auth.GitHubActionsVerifier
 	if cfg.Auth.GitHubActionsOIDCEnabled {
 		var err error
@@ -192,10 +201,11 @@ func runCore(ctx context.Context, env *coreEnv) (exitCode int, fail *startupFail
 		AESSecret:             []byte(cfg.PatchDelivery.AESSecret),
 		CacheEncryptedPatches: cfg.PatchDelivery.CacheEncryptedPatches,
 	}, handlers.RouterOptions{
-		GitHubActions: actions,
-		V3:            v3Config,
-		Signing:       handlers.SigningConfig{MasterKey: signingMasterKey},
-		ServerUpdate:  &handlers.ServerUpdateHandler{DB: database, Service: env.service, Auditor: env.auditor, LocalSecret: localSecret},
+		TrustedProxyIP: trustedProxyIP,
+		GitHubActions:  actions,
+		V3:             v3Config,
+		Signing:        handlers.SigningConfig{MasterKey: signingMasterKey},
+		ServerUpdate:   &handlers.ServerUpdateHandler{DB: database, Service: env.service, Auditor: env.auditor, LocalSecret: localSecret},
 	})
 
 	handler, err := artifactgateway.Wrap(router, os.Getenv("SHOREBIRD_ARTIFACTS_DIR"), os.Getenv("ARTIFACT_PROXY_UPSTREAM"))

@@ -85,6 +85,7 @@ SMTP and registration in the dashboard.
 | `JWT_SECRET` | *(insecure default)* | Set in production! |
 | `SERVER_PORT` | `8080` | HTTP port |
 | `SERVER_BASE_URL` | `http://localhost:8080` | Public URL for download links. GitHub Actions OIDC requires an HTTPS origin. |
+| `SERVER_TRUSTED_PROXY_IP` | *(empty)* | Exact IP of the reverse proxy allowed to supply one client address in `X-Forwarded-For`. |
 | `GITHUB_ACTIONS_OIDC_ENABLED` | `false` | Allow GitHub Actions jobs matching service account trust rules to exchange ID tokens. |
 | `SHOREBIRD_ARTIFACTS_DIR` | *(empty)* | Optional extracted public artifact mirror root containing `shorebird/` |
 | `ARTIFACT_PROXY_UPSTREAM` | *(empty)* | Optional HTTP(S) artifact_proxy origin, e.g. `http://127.0.0.1:8082` |
@@ -99,6 +100,14 @@ SMTP and registration in the dashboard.
 | `PATCH_SIGNING_MASTER_KEY` | *(empty)* | Base64-encoded 32-byte independent key wrapping managed RSA private keys |
 | `PATCH_DELIVERY_AES_SECRET` | *(empty)* | Server secret used to derive per-device AES-GCM keys |
 | `PATCH_DELIVERY_CACHE_ENCRYPTED` | `true` | Cache per-device encrypted patch artifacts |
+
+Leave `SERVER_TRUSTED_PROXY_IP` unset unless you trust every process that
+can reach the server from that IP. For HAProxy, use
+`http-request set-header X-Forwarded-For %[src]` and disable
+`option forwardfor` on the route so there is exactly one address.
+Missing, invalid or multiple addresses fall back to the TCP peer.
+The forwarded IP is for records only and grants no access to local routes.
+Existing sessions keep their original IP until you sign in again.
 
 JWT credentials are limited to 8 KiB before parsing, including on the legacy
 bearer refresh route. This limit excludes the `Bearer ` and optional `sb_api_`
