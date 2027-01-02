@@ -49,42 +49,18 @@ func (s *SqliteStore) Close() { s.db.Close() }
 // --- Users ---
 func (s *SqliteStore) CreateUser(ctx context.Context, email, name, passwordHash string) (int, error) {
 	var id int
-	err := s.db.QueryRowContext(ctx,
-		`INSERT INTO users (email, name, password_hash, is_admin) VALUES (?, ?, ?, NOT EXISTS(SELECT 1 FROM users)) RETURNING id`,
-		email, name, passwordHash).Scan(&id)
+	err := s.db.QueryRowContext(ctx, createUserSQL, canonicalEmail(email), name, passwordHash).Scan(&id)
 	return id, err
 }
+
 func (s *SqliteStore) EnsureDefaultAdmin(ctx context.Context, email, name, passwordHash string) (bool, error) {
-	orgName := name + "'s Org"
-	res, err := s.db.ExecContext(ctx, `
-		INSERT OR IGNORE INTO users (email, name, password_hash, email_verified, is_admin, must_change_password, auth_provider)
-		VALUES (?, ?, ?, 1, 1, 1, 'password')`, email, name, passwordHash)
-	if err != nil {
-		return false, err
-	}
-	created, _ := res.RowsAffected()
-	var userID int
-	if err := s.db.QueryRowContext(ctx, `SELECT id FROM users WHERE email = ?`, email).Scan(&userID); err != nil {
-		return created > 0, err
-	}
-	if created > 0 {
-		var orgID int
-		if err := s.db.QueryRowContext(ctx, `INSERT INTO organizations (name, type) VALUES (?, 'team') RETURNING id`, orgName).Scan(&orgID); err == nil {
-			_ = s.AddUserToOrganization(ctx, userID, orgID, "admin")
-		}
-	}
-	return created > 0, nil
+	return ensureDefaultAdmin(ctx, s, email, name, passwordHash)
 }
+
 func (s *SqliteStore) GetUserByEmail(ctx context.Context, email string) (*UserRow, error) {
-	r := &UserRow{}
-	err := s.db.QueryRowContext(ctx,
-		`SELECT id, email, name, password_hash, email_verified, is_admin, must_change_password, auth_provider, created_at FROM users WHERE email = ?`, email).
-		Scan(&r.ID, &r.Email, &r.Name, &r.PasswordHash, &r.EmailVerified, &r.IsAdmin, &r.MustChangePassword, &r.AuthProvider, &r.CreatedAt)
-	if err != nil {
-		return nil, err
-	}
-	return r, nil
+	return scanUserByEmail(s.db.QueryRowContext(ctx, getUserByEmailSQL, email, canonicalEmail(email)))
 }
+
 func (s *SqliteStore) GetUserByID(ctx context.Context, id int) (*UserRow, error) {
 	r := &UserRow{}
 	err := s.db.QueryRowContext(ctx,
@@ -725,8 +701,8 @@ func (s *SqliteStore) migrate(ctx context.Context) error {
 		UPDATE users SET email_verified = 1 WHERE email_verified IS NULL;
 		UPDATE users SET is_admin = 1 WHERE id = (SELECT MIN(id) FROM users) AND NOT EXISTS (SELECT 1 FROM users WHERE is_admin = 1);
 		INSERT OR IGNORE INTO settings (key, value) VALUES
-			('registration_enabled', 'true'),
-			('sso_registration_enabled', 'true'),
+			('registration_enabled', 'false'),
+			('sso_registration_enabled', 'false'),
 			('sso_only_registration', 'false'),
 			('casdoor_endpoint', ''),
 			('casdoor_client_id', ''),
@@ -747,6 +723,7 @@ func (s *SqliteStore) migrate(ctx context.Context) error {
 		s.migrateAccounts,
 		s.migrateIdentity,
 		s.migrateGitHubActions,
+		s.migrateAccountSecurity,
 	} {
 		if err := migrate(ctx); err != nil {
 			return err

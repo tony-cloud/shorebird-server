@@ -64,52 +64,16 @@ func (db *PgStore) query(ctx context.Context, sql string, args ...interface{}) (
 // CreateUser creates a new user and returns the ID.
 func (db *PgStore) CreateUser(ctx context.Context, email, name, passwordHash string) (int, error) {
 	var id int
-	err := db.queryRow(ctx,
-		`INSERT INTO users (email, name, password_hash, is_admin) VALUES ($1, $2, $3, NOT EXISTS(SELECT 1 FROM users)) RETURNING id`,
-		email, name, passwordHash,
-	).Scan(&id)
+	err := db.queryRow(ctx, createUserSQL, canonicalEmail(email), name, passwordHash).Scan(&id)
 	return id, err
 }
 
 func (db *PgStore) EnsureDefaultAdmin(ctx context.Context, email, name, passwordHash string) (bool, error) {
-	tx, err := db.pool.Begin(ctx)
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback(ctx)
-	var id int
-	err = tx.QueryRow(ctx,
-		`INSERT INTO users (email, name, password_hash, email_verified, is_admin, must_change_password, auth_provider)
-		 VALUES ($1, $2, $3, true, true, true, 'password')
-		 ON CONFLICT (email) DO NOTHING
-		 RETURNING id`, email, name, passwordHash).Scan(&id)
-	if err != nil {
-		if err == pgx.ErrNoRows {
-			return false, tx.Commit(ctx)
-		}
-		return false, err
-	}
-	var orgID int
-	if err := tx.QueryRow(ctx, `INSERT INTO organizations (name, type) VALUES ($1, 'team') RETURNING id`, name+"'s Org").Scan(&orgID); err != nil {
-		return false, err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO organization_memberships (user_id, organization_id, role) VALUES ($1, $2, 'admin')`, id, orgID); err != nil {
-		return false, err
-	}
-	return true, tx.Commit(ctx)
+	return ensureDefaultAdmin(ctx, db, email, name, passwordHash)
 }
 
-// GetUserByEmail retrieves a user by email.
 func (db *PgStore) GetUserByEmail(ctx context.Context, email string) (*UserRow, error) {
-	row := &UserRow{}
-	err := db.queryRow(ctx,
-		`SELECT id, email, name, password_hash, email_verified, is_admin, must_change_password, auth_provider, created_at FROM users WHERE email = $1`,
-		email,
-	).Scan(&row.ID, &row.Email, &row.Name, &row.PasswordHash, &row.EmailVerified, &row.IsAdmin, &row.MustChangePassword, &row.AuthProvider, &row.CreatedAt)
-	if err != nil {
-		return nil, err
-	}
-	return row, nil
+	return scanUserByEmail(db.queryRow(ctx, getUserByEmailSQL, email, canonicalEmail(email)))
 }
 
 // GetUserByID retrieves a user by ID.

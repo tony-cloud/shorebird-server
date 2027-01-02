@@ -140,10 +140,15 @@ func TestPostgresMigrateContinuesAfterGoose(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err := admin.Exec(ctx, `UPDATE settings SET value='TRUE' WHERE key='registration_enabled';
+		UPDATE settings SET value='Yes' WHERE key='sso_registration_enabled'`); err != nil {
+		t.Fatal(err)
+	}
 	result, err := store.Migrate(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkRegistrationSettings(t, store, "false")
 	if len(result.Applied) != len(migrations)-2 || result.Applied[0] != 3 {
 		t.Fatalf("expected versions 3.. only: %+v", result)
 	}

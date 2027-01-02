@@ -90,6 +90,7 @@ type Store interface {
 	BuildAssetsStore
 	CrashReportingStore
 	AccountStore
+	AccountSecurityStore
 	IdentityStore
 	GitHubActionsStore
 	DirectoryStore
